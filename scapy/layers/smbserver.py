@@ -1378,6 +1378,14 @@ class SMB_Server(Automaton):
             resp.Status = "STATUS_INVALID_PARAMETER"
             self.send(resp)
             return
+        except FileNotFoundError:
+            # The pattern is client-provided and may point outside of the share
+            # (e.g. '../*'), in which case lookup_file rejects the entry.
+            resp = self.smb_header.copy() / SMB2_Error_Response()
+            resp.Command = "SMB2_QUERY_DIRECTORY"
+            resp.Status = "STATUS_NO_SUCH_FILE"
+            self.send(resp)
+            return
         if not files:
             # No more files !
             self.enumerate_index[fid] = 0
