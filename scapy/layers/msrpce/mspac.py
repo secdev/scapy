@@ -736,6 +736,7 @@ _PACTYPES[0xE] = PAC_DEVICE_INFO
 
 # sect 2.13 - PAC_DEVICE_CLAIMS_INFO
 
+
 class PAC_DEVICE_CLAIMS_INFO(NDRPacket):
     ALIGNMENT = (4, 8)
     fields_desc = [
@@ -743,6 +744,7 @@ class PAC_DEVICE_CLAIMS_INFO(NDRPacket):
             NDRPacketField("Claims", CLAIMS_SET_METADATA(), CLAIMS_SET_METADATA)
         )
     ]
+
 
 # sect 2.14 - PAC_ATTRIBUTES_INFO
 

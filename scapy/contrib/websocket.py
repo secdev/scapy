@@ -37,7 +37,7 @@ from scapy.fields import (
 )
 from scapy.layers.http import HTTP, HTTPRequest, HTTPResponse
 from scapy.layers.inet import TCP
-from scapy.packet import Packet, Raw
+from scapy.packet import Packet
 from scapy.supersocket import StreamSocket
 
 # Limit the decoded size of a message, including all its continuation frames.
@@ -312,14 +312,10 @@ class WebSocket(Packet):
         if "permessage-deflate" in extensions:
             try:
                 # Configure the client's outgoing stream.
-                decoders["client-decoder"] = cls._deflate_decoder(
-                    extensions, "client"
-                )
+                decoders["client-decoder"] = cls._deflate_decoder(extensions, "client")
 
                 # Configure the server's outgoing stream.
-                decoders["server-decoder"] = cls._deflate_decoder(
-                    extensions, "server"
-                )
+                decoders["server-decoder"] = cls._deflate_decoder(extensions, "server")
             except (TypeError, ValueError, zlib.error) as exc:
                 # Preserve frames if malformed parameters prevent decoding.
                 log_runtime.debug("Invalid WebSocket extension: %s", exc)
@@ -388,14 +384,9 @@ class WebSocket(Packet):
         server's answer is not a valid WebSocket handshake.
         """
         # RFC6455 sect 4.2.2 - the response must confirm the protocol switch.
-        if (
-            (response.Upgrade or b"").lower() != b"websocket"
-            or b"upgrade"
-            not in [
-                token.strip().lower()
-                for token in (response.Connection or b"").split(b",")
-            ]
-        ):
+        if (response.Upgrade or b"").lower() != b"websocket" or b"upgrade" not in [
+            token.strip().lower() for token in (response.Connection or b"").split(b",")
+        ]:
             raise Scapy_Exception("Invalid WebSocket handshake response")
 
         # RFC6455 sect 4.2.2 - "[...] SHA-1 [...] base64 [...]"
@@ -568,7 +559,7 @@ class WS_Client(Automaton):
         timeout=5,
         sslcontext=None,
         no_check_certificate=False,
-        **kargs
+        **kargs,
     ):
         self.url = url
         self.extsock = sock
@@ -623,7 +614,7 @@ class WS_Client(Automaton):
                 client.sock = self.sock
             # A WebSocket opening handshake is a regular HTTP(S) request.
             client.request(
-                "http" + self.url[len(parsed.scheme):],
+                "http" + self.url[len(parsed.scheme) :],
                 timeout=self.socket_timeout,
                 Upgrade=b"websocket",
                 Connection=b"Upgrade",
