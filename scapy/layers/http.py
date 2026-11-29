@@ -865,7 +865,8 @@ class HTTP_AUTH_MECHS(Enum):
 
 class HTTP_Client(object):
     """
-    A basic HTTP client
+    A HTTP client that supports protocol switching, e.g. to WebSocket
+    or h2c through ``upgrade()``.
 
     :param mech: one of HTTP_AUTH_MECHS
     :param ssl: whether to use HTTPS or not
@@ -893,6 +894,7 @@ class HTTP_Client(object):
         self.no_check_certificate = no_check_certificate
         self.no_chan_bindings = no_chan_bindings
         self.chan_bindings = GSS_C_NO_CHANNEL_BINDINGS
+        self.upgraded = False
 
     def _connect_or_reuse(self, host, port=None, tls=False, timeout=5):
         # Get the port
@@ -901,6 +903,13 @@ class HTTP_Client(object):
         # If the current socket matches, keep it.
         if self._sockinfo == (host, port, tls):
             return
+        # An upgraded connection is locked to its current host,
+        # until it gets closed.
+        if self.upgraded and self._sockinfo and self._sockinfo[0] != host:
+            raise Scapy_Exception(
+                "Connection to %s was upgraded. Close it before "
+                "connecting to another host." % self._sockinfo[0]
+            )
         # A new socket is needed
         if self._sockinfo:
             self.close()
@@ -949,13 +958,78 @@ class HTTP_Client(object):
     def sr1(self, req, **kwargs):
         if self.verb:
             print(conf.color_theme.opening(">> %s" % req.summary()))
+        if not self.upgraded:
+            req = HTTP() / req
         resp = self.sock.sr1(
-            HTTP() / req,
+            req,
             verbose=0,
             **kwargs,
         )
         if self.verb:
             print(conf.color_theme.success("<< %s" % (resp and resp.summary())))
+        return resp
+
+    def upgrade(self, resp, protocol=None):
+        """Upgrade the connection using a 101 response.
+
+        Must be called with the 101 response returned by ``request()``
+        or ``sr1()``, after an upgrade request was sent. The protocol
+        to upgrade to is deduced from the ``Upgrade`` response header,
+        unless specified.
+
+        .. code-block:: python
+
+            resp = client.request("http://127.0.0.1:8080/toto")
+            client.upgrade(resp, WebSocket)
+
+        """
+        if self.upgraded:
+            raise Scapy_Exception(
+                "The HTTP connection has already been upgraded"
+            )
+
+        # Handle non-101 responses without altering the connection.
+        if resp is None:
+            return resp
+        # sr1() returns the HTTP wrapper around the response layer.
+        response = resp[HTTPResponse] if HTTPResponse in resp else resp
+        if response.Status_Code != b"101":
+            return resp
+
+        if protocol is None:
+            # Deduce the protocol from the Upgrade response header.
+            # Only WebSocket and h2c upgrades are currently supported.
+            protocols = set(
+                token.strip().lower()
+                for token in (response.Upgrade or b"").split(b",")
+                if token.strip()
+            )
+            if b"websocket" in protocols:
+                from scapy.contrib.websocket import WebSocket
+
+                protocol = WebSocket
+            elif b"h2c" in protocols:
+                from scapy.contrib.http2 import H2Frame
+
+                protocol = H2Frame
+        if protocol is None:
+            warning(
+                "Cannot upgrade to %s. Please pass a protocol class to "
+                "upgrade()." % plain_str(response.Upgrade)
+            )
+            return resp
+
+        # Validate the response and prepare the new connection's state.
+        if hasattr(protocol, "http_upgrade_response"):
+            # The protocol checks the server's handshake response itself.
+            session = protocol.http_upgrade_response(response)
+        else:
+            # Protocols without handshake validation switch immediately.
+            session = {}
+
+        # Retain queued bytes while replacing the HTTP reassembly state.
+        self.sock.set_proto(protocol, session)
+        self.upgraded = True
         return resp
 
     def request(
@@ -1083,6 +1157,10 @@ class HTTP_Client(object):
                     follow_redirects=follow_redirects,
                     **headers,
                 )
+            # Third case: connection upgrade. The connection is now locked
+            # to this host, and sr1() no longer appends the HTTP layer.
+            elif resp.Status_Code == b"101":
+                self.upgrade(resp)
             break
         return resp
 
@@ -1090,6 +1168,9 @@ class HTTP_Client(object):
         if self.verb:
             print("X Connection to server closed\n")
         self.sock.close()
+        # A closed connection returns to its initial state
+        self._sockinfo = None
+        self.upgraded = False
 
 
 def http_request(
@@ -1234,7 +1315,7 @@ class HTTP_Server(Automaton):
         # Prepare the response before changing the connection's parser.
         if self.upgraded:
             raise ValueError("The HTTP connection has already been upgraded")
-        response, session = protocol.http_upgrade(pkt)
+        response, session = protocol.http_upgrade_request(pkt)
         if response.Status_Code != b"101":
             return response
 

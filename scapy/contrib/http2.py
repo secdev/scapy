@@ -2040,7 +2040,7 @@ class H2Frame(packet.Packet):
     ]
 
     @classmethod
-    def http_upgrade(cls, pkt):
+    def http_upgrade_request(cls, pkt):
         """Prepare an h2c response for ``HTTP_Server.upgrade(pkt, H2Frame)``.
 
         The returned state retains the request for stream 1 and the client's
@@ -2107,6 +2107,22 @@ class H2Frame(packet.Packet):
             Connection=b'Upgrade', Upgrade=b'h2c',
         ) / cls() / H2SettingsFrame()
         return response, session
+
+    @classmethod
+    def http_upgrade_response(cls, response):
+        """Check a server's opening-handshake response for HTTP_Client.
+
+        Used by ``HTTP_Client.upgrade(response, H2Frame)``. Returns the
+        stream state of the upgraded connection, and raises when the
+        server's answer is not a valid h2c handshake.
+        """
+        # RFC7540 sect 3.2 - the response must confirm the protocol switch.
+        if (
+            response.Status_Code != b'101'
+            or (response.Upgrade or b'').lower() != b'h2c'
+        ):
+            raise error.Scapy_Exception('Invalid HTTP/2 handshake response')
+        return {}
 
     @classmethod
     def tcp_reassemble(cls, data, metadata, session):
