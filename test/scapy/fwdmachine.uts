@@ -346,3 +346,328 @@ run_fwd_test(root=fwd_ed25519_root, rootkey=fwd_ed25519_rootkey)
 = ForwardingMachine - Trusted proxy CA - Ed448 certificate with client verification
 ~ fwdmachine
 run_fwd_test(root=fwd_ed448_root, rootkey=fwd_ed448_rootkey)
+
++ Explicit HTTP proxy
+
+= HTTP proxy - ordinary request and forwarding hooks
+~ fwdmachine
+from scapy.layers.http import HTTPProxy
+from scapy.layers.http import HTTP_Client, HTTPRequest, HTTPResponse
+from scapy.supersocket import SSLStreamSocket, StreamSocket
+class TestHTTPProxy(HTTPProxy):
+    def http_xfrmcs(self, pkt, ctx):
+        self.requests.append(bytes(pkt))
+        raise self.FORWARD()
+    def http_xfrmsc(self, pkt, ctx):
+        self.responses.append(bytes(pkt))
+        raise self.FORWARD()
+
+proxy = TestHTTPProxy(port=0, bind_address="127.0.0.1")
+proxy.requests, proxy.responses = [], []
+with HTTPServer(("127.0.0.1", 0), FwdHTTPHandler) as upstream:
+    upstream.paths = []
+    server_thread = Thread(target=upstream.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True)
+    server_thread.start()
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    response = client.sr1(HTTPRequest(Path="http://127.0.0.1:%d/monitor" % upstream.server_port, Host="127.0.0.1"), timeout=3)
+    assert response[HTTPResponse].Status_Code == b"200"
+    assert response.load == b"monitored"
+    client.close()
+    worker.join(3)
+    upstream.shutdown()
+    server_thread.join(3)
+
+assert upstream.paths == ["/monitor"]
+assert proxy.requests and b"GET /monitor HTTP/1.1" in proxy.requests[0]
+assert ("Host: 127.0.0.1:%d\r\n" % upstream.server_port).encode() in proxy.requests[0]
+assert proxy.responses and b"200 OK" in proxy.responses[0]
+assert not worker.is_alive()
+
+= HTTP proxy - idle client before request
+~ fwdmachine
+idle_proxy = TestHTTPProxy(port=0, timeout=0.3)
+idle_proxy.requests, idle_proxy.responses = [], []
+with HTTPServer(("127.0.0.1", 0), FwdHTTPHandler) as upstream:
+    upstream.paths = []
+    server_thread = Thread(target=upstream.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True)
+    server_thread.start()
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=idle_proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    time.sleep(0.8)
+    response = client.sr1(HTTPRequest(Path="http://127.0.0.1:%d/monitor" % upstream.server_port, Host="127.0.0.1"), timeout=3)
+    assert response and response.load == b"monitored"
+    client.close()
+    worker.join(3)
+    upstream.shutdown()
+    server_thread.join(3)
+
+assert upstream.paths == ["/monitor"]
+assert not worker.is_alive()
+
+= HTTP proxy - close-delimited response
+~ fwdmachine
+class FwdCloseHTTPHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b"closed")
+    def log_message(self, format, *args):
+        pass
+
+with HTTPServer(("127.0.0.1", 0), FwdCloseHTTPHandler) as upstream:
+    server_thread = Thread(target=upstream.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True)
+    server_thread.start()
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    response = client.sr1(HTTPRequest(Path="http://127.0.0.1:%d/" % upstream.server_port, Host="127.0.0.1"), timeout=3)
+    assert response and response.load == b"closed"
+    client.close()
+    worker.join(3)
+    upstream.shutdown()
+    server_thread.join(3)
+
+assert not worker.is_alive()
+
+= HTTP proxy - WebSocket upgrade and coalesced compressed frame
+~ fwdmachine
+from scapy.contrib.websocket import WebSocket
+class WebSocketProxy(TestHTTPProxy):
+    def http_xfrmcs(self, pkt, ctx):
+        if WebSocket in pkt:
+            self.client_frames.append(pkt.load)
+        raise self.FORWARD()
+    def http_xfrmsc(self, pkt, ctx):
+        if WebSocket in pkt:
+            self.server_frames.append(pkt.load)
+        raise self.FORWARD()
+
+ws_proxy = WebSocketProxy(port=0)
+ws_proxy.client_frames, ws_proxy.server_frames = [], []
+ws_frame = b"\x81\x05Hello"
+ws_masked = b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58"
+ws_compressed = b"\xc1\x07\xf2\x48\xcd\xc9\xc9\x07\x00"
+with socket.socket() as upstream:
+    upstream.bind(("127.0.0.1", 0))
+    upstream.listen(1)
+    upstream.settimeout(3)
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=ws_proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    opening_request = HTTPRequest(Path="http://127.0.0.1:%d/chat" % upstream.getsockname()[1], Host="localhost", Upgrade="websocket", Connection="Upgrade", Sec_WebSocket_Key="dGhlIHNhbXBsZSBub25jZQ==", Sec_WebSocket_Version="13", Sec_WebSocket_Extensions="permessage-deflate")
+    client.sock.send(HTTP() / opening_request)
+    peer, _ = upstream.accept()
+    peer.settimeout(3)
+    opening = b""
+    while not opening.endswith(b"\r\n\r\n"):
+        opening += peer.recv(1)
+    assert b"Connection: Upgrade\r\n" in opening
+    peer.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n" + ws_compressed)
+    response = client.sock.recv()
+    assert response[HTTPResponse].Status_Code == b"101"
+    client.upgrade(response, WebSocket)
+    assert client.sock.recv().load == b"Hello"
+    client.sock.send(WebSocket(ws_masked))
+    received = b""
+    while len(received) < len(ws_masked):
+        received += peer.recv(len(ws_masked) - len(received))
+    assert received == ws_masked
+    peer.close()
+    client.close()
+    worker.join(3)
+
+assert ws_proxy.client_frames == [b"Hello"]
+assert ws_proxy.server_frames == [b"Hello"]
+assert not worker.is_alive()
+
+= HTTP proxy - WebSocket upgrade inside intercepted TLS
+~ fwdmachine
+class FwdWebSocketHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response_only(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+        self.end_headers()
+        self.wfile.write(ws_frame)
+        self.server.frame = self.rfile.read(len(ws_masked))
+        self.wfile.write(ws_frame)
+    def log_message(self, format, *args):
+        pass
+
+ws_certfile = get_temp_file(autoext=".pem")
+ws_keyfile = get_temp_file(autoext=".pem")
+fwd_servercrt.export(ws_certfile)
+fwd_serverkey.export(ws_keyfile)
+ws_intercept = WebSocketProxy(port=0, tls=True, no_check_certificate=True, crtfile=ws_certfile, keyfile=ws_keyfile)
+ws_intercept.client_frames, ws_intercept.server_frames = [], []
+with fwd_https_server() as upstream:
+    upstream.RequestHandlerClass = FwdWebSocketHandler
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=ws_intercept.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    client.sock.streamsession["simple_request"] = True
+    connect_response = client.sr1(HTTPRequest(Method="CONNECT", Path="127.0.0.1:%d" % upstream.server_port, Host="localhost"), timeout=3)
+    assert connect_response[HTTPResponse].Status_Code == b"200"
+    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.check_hostname = False
+    client_context.verify_mode = ssl.CERT_NONE
+    tls_socket = client_context.wrap_socket(client_sock, server_hostname="proxy.test")
+    client.sock = SSLStreamSocket(tls_socket, HTTP)
+    response = client.sr1(HTTPRequest(Path="/chat", Host="proxy.test", Upgrade="websocket", Connection="Upgrade", Sec_WebSocket_Key="dGhlIHNhbXBsZSBub25jZQ==", Sec_WebSocket_Version="13"), timeout=3)
+    assert response[HTTPResponse].Status_Code == b"101"
+    client.upgrade(response, WebSocket)
+    assert client.sock.recv().load == b"Hello"
+    client.sock.send(WebSocket(ws_masked))
+    assert client.sock.recv().load == b"Hello"
+    client.close()
+    worker.join(3)
+
+assert upstream.frame == ws_masked
+assert ws_intercept.client_frames == [b"Hello"]
+assert ws_intercept.server_frames == [b"Hello", b"Hello"]
+assert not worker.is_alive()
+
+= HTTP proxy - invalid CONNECT authority
+~ fwdmachine
+client_sock, accepted = socket.socketpair()
+client_sock.settimeout(3)
+client = HTTP_Client(verb=False)
+client.sock = StreamSocket(client_sock, HTTP)
+worker = Thread(target=proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+worker.start()
+bad_response = client.sr1(HTTPRequest(Method="CONNECT", Path="example.com:0", Host="example.com"), timeout=3)[HTTPResponse]
+client.close()
+worker.join(3)
+assert bad_response.Status_Code == b"400"
+assert bad_response.Content_Type == b"text/plain; charset=utf-8"
+assert bad_response.load == b"invalid proxy port"
+assert not worker.is_alive()
+
+= HTTP proxy - intercepted CONNECT tunnel
+~ fwdmachine
+proxy_rootfile = get_temp_file(autoext=".pem")
+proxy_rootkeyfile = get_temp_file(autoext=".pem")
+fwd_root.export(proxy_rootfile)
+fwd_ec_rootkey.export(proxy_rootkeyfile)
+class FilterHTTPProxy(TestHTTPProxy):
+    def http_filter_tls_intercept(self, hostname):
+        self.hostnames.append(hostname)
+        return hostname == "127.0.0.1"
+
+intercept = FilterHTTPProxy(port=0, tls=True, no_check_certificate=True, rootcrtfile=proxy_rootfile, rootkeyfile=proxy_rootkeyfile)
+intercept.hostnames = []
+intercept.requests, intercept.responses = [], []
+with fwd_https_server() as upstream:
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=intercept.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    client.sock.streamsession["simple_request"] = True
+    connect_response = client.sr1(HTTPRequest(Method="CONNECT", Path="127.0.0.1:%d" % upstream.server_port, Host="localhost"), timeout=3)[HTTPResponse]
+    assert connect_response.Status_Code == b"200"
+    assert connect_response.Content_Length is None
+    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.load_verify_locations(cadata=fwd_root.pem)
+    tls_socket = client_context.wrap_socket(client_sock, server_hostname="proxy.test")
+    client.sock = SSLStreamSocket(tls_socket, HTTP)
+    response = client.sr1(HTTPRequest(Path="/monitor", Host="proxy.test", Connection="close"), timeout=3)
+    assert response[HTTPResponse].Status_Code == b"200"
+    assert response.load == b"monitored"
+    client.close()
+    worker.join(3)
+
+assert upstream.paths == ["/monitor"]
+assert intercept.requests and b"GET /monitor" in intercept.requests[0]
+assert intercept.responses and b"200 OK" in intercept.responses[0]
+assert intercept.hostnames == ["127.0.0.1"]
+assert not worker.is_alive()
+
+= HTTP proxy - slow intercepted HTTPS response
+~ fwdmachine
+class FwdSlowHTTPHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "9")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b"m")
+        self.wfile.flush()
+        time.sleep(0.8)
+        self.wfile.write(b"onitored")
+    def log_message(self, format, *args):
+        pass
+
+slow_proxy = TestHTTPProxy(port=0, tls=True, timeout=0.3, no_check_certificate=True, rootcrtfile=proxy_rootfile, rootkeyfile=proxy_rootkeyfile)
+slow_proxy.requests, slow_proxy.responses = [], []
+with fwd_https_server() as upstream:
+    upstream.RequestHandlerClass = FwdSlowHTTPHandler
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=slow_proxy.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    client.sock.streamsession["simple_request"] = True
+    response = client.sr1(HTTPRequest(Method="CONNECT", Path="127.0.0.1:%d" % upstream.server_port, Host="localhost"), timeout=3)
+    assert response[HTTPResponse].Status_Code == b"200"
+    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.load_verify_locations(cadata=fwd_root.pem)
+    client.sock = SSLStreamSocket(client_context.wrap_socket(client_sock, server_hostname="proxy.test"), HTTP)
+    response = client.sr1(HTTPRequest(Path="/monitor", Host="proxy.test", Connection="close"), timeout=3)
+    assert response and response.load == b"monitored"
+    client.close()
+    worker.join(3)
+
+assert not worker.is_alive()
+
+= HTTP proxy - opaque CONNECT tunnel
+~ fwdmachine
+with socket.socket() as upstream:
+    upstream.bind(("127.0.0.1", 0))
+    upstream.listen(1)
+    client_sock, accepted = socket.socketpair()
+    client_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(client_sock, HTTP)
+    worker = Thread(target=intercept.handler, args=(accepted, ("local", 0), None), daemon=True)
+    worker.start()
+    connect_request = bytes(HTTP() / HTTPRequest(Method="CONNECT", Path="localhost:%d" % upstream.getsockname()[1], Host="localhost"))
+    client.sock.send(connect_request[:3])
+    client.sock.send(connect_request[3:] + b"hello")
+    peer, _ = upstream.accept()
+    peer.settimeout(3)
+    client.sock.streamsession["simple_request"] = True
+    connect_response = client.sock.recv()[HTTPResponse]
+    assert connect_response.Status_Code == b"200"
+    assert connect_response.Content_Length is None
+    assert peer.recv(5) == b"hello"
+    peer.sendall(b"world")
+    assert client_sock.recv(5) == b"world"
+    peer.close()
+    client.close()
+    worker.join(3)
+
+assert not worker.is_alive()
+assert intercept.hostnames == ["127.0.0.1", "localhost"]

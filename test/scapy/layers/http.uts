@@ -192,6 +192,65 @@ assert rebuilt.split(b"\r\n", 1)[0] == b"HTTP/1.1 101 "
 assert b"\r\nDate: test\r\n" in rebuilt
 assert HTTP(rebuilt).Status_Code == b"101"
 
+= CONNECT and upgrade headers preserve following protocol bytes
+from scapy.layers.http import HTTP, HTTPRequest, HTTPResponse
+from scapy.packet import Padding
+
+# Split CONNECT headers are buffered, and tunnel bytes remain as padding.
+http_session = {}
+assert HTTP.tcp_reassemble(b"CON", {}, http_session) is None
+connect = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n\r\n"
+tunnel_bytes = b"\x16\x03\x01\x00\x01"
+packet = HTTP.tcp_reassemble(connect + tunnel_bytes, {}, http_session)
+assert packet[HTTPRequest].Method == b"CONNECT"
+assert packet[Padding].load == tunnel_bytes
+assert http_session["simple_request"]
+
+# A 101 response leaves a coalesced WebSocket frame for the new parser.
+upgrade = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n"
+frame = b"\x81\x05Hello"
+assert HTTP.tcp_reassemble(b"HTTP/1.1 10", {}, {}) is None
+packet = HTTP.tcp_reassemble(upgrade + frame, {}, {})
+assert packet[HTTPResponse].Status_Code == b"101"
+assert packet[Padding].load == frame
+
+= HTTP upgrade keeps coalesced h2c frames dissected
+from scapy.contrib.http2 import H2Frame
+from scapy.layers.http import HTTP
+
+upgrade = (b"HTTP/1.1 101 Switching Protocols\r\n"
+           b"Connection: Upgrade\r\nUpgrade: h2c\r\n\r\n")
+settings = b"\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+packet = HTTP.tcp_reassemble(upgrade + settings, {}, {})
+assert bytes(packet[H2Frame]) == settings
+
+= HTTP and WebSocket import without optional dependencies
+import subprocess
+import sys
+
+# Import WebSocket first to exercise the cycle through the HTTP layer.
+result = subprocess.run(
+    [sys.executable, "-S", "-c", "import scapy.contrib.websocket; from scapy.layers.http import HTTPProxy"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+)
+assert result.returncode == 0, result.stderr
+
+= Stream sockets return close-delimited HTTP responses
+import socket
+from scapy.supersocket import StreamSocket, StreamSocketPeekless
+
+for stream_type in (StreamSocket, StreamSocketPeekless):
+    client, server = socket.socketpair()
+    client.settimeout(2)
+    stream = stream_type(client, HTTP)
+    server.sendall(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\nbody")
+    server.shutdown(socket.SHUT_WR)
+    response = stream.recv()
+    assert response[HTTPResponse].Status_Code == b"200"
+    assert response.load == b"body"
+    stream.close()
+    server.close()
+
 = HTTP WebSocket headers are standard fields
 websocket_headers = (
     (HTTPRequest, b"GET / HTTP/1.1", [

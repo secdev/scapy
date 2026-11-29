@@ -524,6 +524,17 @@ class StreamSocket(SimpleSocket):
             except ConnectionResetError:
                 raise EOFError
             if data == b"":
+                # Let stream protocols finish messages delimited by EOF.
+                if self._buf:
+                    self.metadata["tcp_end"] = True
+                    pkt = self.rcvcls(self._buf, self.metadata, self.streamsession)
+                    if pkt is not None:
+                        self.metadata.clear()
+                        pad = pkt.getlayer(conf.padding_layer)
+                        self._buf = bytes(pad) if pad is not None else b""
+                        if pad is not None and pad.underlayer is not None:
+                            del pad.underlayer.payload
+                        return pkt
                 raise EOFError
             x = len(data)
             pkt = self.rcvcls(self._buf + data, self.metadata, self.streamsession)
@@ -582,6 +593,11 @@ class StreamSocketPeekless(StreamSocket):
             except OSError as ex:
                 raise EOFError(str(ex))
             if data == b"":
+                # Give buffered close-delimited messages a final parse at EOF.
+                self.sess.metadata["tcp_end"] = True
+                pkt = self.sess.process(b"", cls=self.basecls)  # type: ignore
+                if pkt:
+                    return pkt
                 raise EOFError
 
     @property
