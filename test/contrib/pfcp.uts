@@ -214,7 +214,7 @@ pfcpASResp = PFCP(version=1, S=0, seq=1) / \
       IE_RecoveryTimeStamp(timestamp=3785652985),
       IE_UPFunctionFeatures(
           TREU=0, HEEU=0, PFDM=0, FTUP=0, TRST=0, DLBD=0, DDND=0, BUCP=0,
-          spare=0, PFDE=0, FRRT=0, TRACE=0, QUOAC=0, UDBC=0, PDIU=0, EMPU=1),
+          EPFAR=0, PFDE=0, FRRT=0, TRACE=0, QUOAC=0, UDBC=0, PDIU=0, EMPU=1),
       IE_UserPlaneIPResourceInformation(
           ASSOSI=0, ASSONI=1, TEIDRI=2, V6=0, V4=1, teid_range=0x80,
           ipv4="172.18.1.2", network_instance="cp"),
@@ -255,7 +255,7 @@ assert ies[2].TRST == 0
 assert ies[2].DLBD == 0
 assert ies[2].DDND == 0
 assert ies[2].BUCP == 0
-assert ies[2].spare == 0
+assert ies[2].EPFAR == 0
 assert ies[2].PFDE == 0
 assert ies[2].FRRT == 0
 assert ies[2].TRACE == 0
@@ -767,6 +767,21 @@ cases = [
     dict(
         hex="006700050280df69b2",
         expect=IE_RemoteGTP_U_Peer(V4=1, ipv4="128.223.105.178")),
+    dict(
+        hex="0059000110",
+        expect=IE_CPFunctionFeatures(BUNDL=1)),
+    dict(
+        hex="005900028105",
+        expect=IE_CPFunctionFeatures(UIAUR=1, LOAD=1, PAPFD=1, PSUCC=1)),
+    dict(
+        hex="002b0003008040",
+        expect=IE_UPFunctionFeatures(EPFAR=1, BUNDL=1)),
+    dict(
+        hex="002b000c01804001090180010a100103",
+        expect=IE_UPFunctionFeatures(
+            BUCP=1, EPFAR=1, BUNDL=1, MPAS=1, ATSSS_LL=1, MT_EDT=1,
+            RTTWP=1, MPQUIC_UDP=1, REDSM=1, CN_TL=1, EDBNC=1,
+            MPQUIC_IP=1, CONUDP=1, SCONE=1, UHRR=1)),
 ]
 
 for case in cases:
@@ -783,6 +798,43 @@ for case in cases:
         raise AssertionError("text mismatch")
     assert bytes(dissected) == bs
     assert bytes(exp) == bs
+
+= Build and dissect variable-length CP and UP Function Features IEs
+
+cp_bundl = IE_CPFunctionFeatures(hex_bytes("0059000110"))
+assert cp_bundl.BUNDL == 1
+assert cp_bundl.LOAD == 0
+assert cp_bundl.PSUCC is None
+assert cp_bundl.extra_data == b""
+assert bytes(IE_CPFunctionFeatures(BUNDL=1)) == hex_bytes("0059000110")
+
+cp_zero = IE_CPFunctionFeatures(hex_bytes("00590000"))
+assert cp_zero.length == 0
+assert cp_zero.LOAD is None
+assert bytes(cp_zero) == hex_bytes("00590000")
+
+cp_ext = IE_CPFunctionFeatures(hex_bytes("005900030402ff"))
+assert cp_ext.EPFAR == 1
+assert cp_ext.RPGUR == 1
+assert cp_ext.extra_data == b"\xff"
+assert bytes(cp_ext) == hex_bytes("005900030402ff")
+
+up_bundl = IE_UPFunctionFeatures(hex_bytes("002b0003008040"))
+assert up_bundl.EPFAR == 1
+assert up_bundl.BUNDL == 1
+assert up_bundl.MPAS is None
+assert up_bundl.extra_data == b""
+assert bytes(IE_UPFunctionFeatures(EPFAR=1, BUNDL=1)) == hex_bytes("002b0003008040")
+
+up_short = IE_UPFunctionFeatures(length=1, BUCP=1)
+assert bytes(up_short) == hex_bytes("002b000101")
+assert IE_UPFunctionFeatures(bytes(up_short)).EPFAR is None
+
+up_ext = IE_UPFunctionFeatures(SCONE=1, extra_data=b"\xaa")
+assert bytes(up_ext) == hex_bytes("002b000d000000000000000000000002aa")
+up_ext_dis = IE_UPFunctionFeatures(bytes(up_ext))
+assert up_ext_dis.SCONE == 1
+assert up_ext_dis.extra_data == b"\xaa"
 
 # from difflib import unified_diff
 # expected = PFCP(pfcpSRReq2Bytes).show2(dump=True).split("\n")

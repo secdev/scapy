@@ -1001,31 +1001,170 @@ class IE_DestinationInterface(IE_Base):
     ]
 
 
+def _pfcp_feature_octets(min_octets, octets):
+    # Build length-conditional feature octets per 3GPP TS 29.244.
+    tail_names = [frozenset() for _ in octets]
+    acc = set()
+    for idx in range(len(octets) - 1, -1, -1):
+        acc.update(fld.name for fld in octets[idx])
+        tail_names[idx] = frozenset(acc)
+
+    fields = []
+    for idx, octet_fields in enumerate(octets, 1):
+        if idx <= min_octets:
+            cond = (
+                lambda x, min_len=idx:
+                x.length is None or x.length >= min_len
+            )
+        else:
+            cond = (
+                lambda x, min_len=idx, names=tail_names[idx - 1]:
+                x.length >= min_len
+                if x.length is not None
+                else (not names.isdisjoint(x.fields) or
+                      bool(x.fields.get("extra_data")))
+            )
+        for fld in octet_fields:
+            fields.append(ConditionalField(fld, cond))
+    return fields
+
+
 class IE_UPFunctionFeatures(IE_Base):
+    # 3GPP TS 29.244 V20.1.0 clause 8.2.25, Table 8.2.25-1
     name = "IE UP Function Features"
     ie_type = 43
-    default_length = 2
-    fields_desc = IE_Base.fields_desc + [
-        ConditionalField(BitField("TREU", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("HEEU", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("PFDM", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("FTUP", None, 1), lambda x: x.length > 0),
-
-        ConditionalField(BitField("TRST", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("DLBD", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("DDND", None, 1), lambda x: x.length > 0),
-        ConditionalField(BitField("BUCP", None, 1), lambda x: x.length > 0),
-
-        ConditionalField(BitField("spare", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("PFDE", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("FRRT", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("TRACE", None, 1), lambda x: x.length > 1),
-
-        ConditionalField(BitField("QUOAC", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("UDBC", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("PDIU", None, 1), lambda x: x.length > 1),
-        ConditionalField(BitField("EMPU", None, 1), lambda x: x.length > 1),
-
+    deprecated_fields = {
+        "spare": ("EPFAR", "2.8.0"),
+    }
+    fields_desc = IE_Base.fields_desc + _pfcp_feature_octets(2, [
+        # Octet 5
+        [
+            BitField("TREU", 0, 1),
+            BitField("HEEU", 0, 1),
+            BitField("PFDM", 0, 1),
+            BitField("FTUP", 0, 1),
+            BitField("TRST", 0, 1),
+            BitField("DLBD", 0, 1),
+            BitField("DDND", 0, 1),
+            BitField("BUCP", 0, 1),
+        ],
+        # Octet 6
+        [
+            BitField("EPFAR", 0, 1),
+            BitField("PFDE", 0, 1),
+            BitField("FRRT", 0, 1),
+            BitField("TRACE", 0, 1),
+            BitField("QUOAC", 0, 1),
+            BitField("UDBC", 0, 1),
+            BitField("PDIU", 0, 1),
+            BitField("EMPU", 0, 1),
+        ],
+        # Octet 7
+        [
+            BitField("GCOM", 0, 1),
+            BitField("BUNDL", 0, 1),
+            BitField("MTE", 0, 1),
+            BitField("MNOP", 0, 1),
+            BitField("SSET", 0, 1),
+            BitField("UEIP", 0, 1),
+            BitField("ADPDP", 0, 1),
+            BitField("DPDRA", 0, 1),
+        ],
+        # Octet 8
+        [
+            BitField("MPTCP", 0, 1),
+            BitField("TSN", 0, 1),
+            BitField("IP6PL", 0, 1),
+            BitField("IPTV", 0, 1),
+            BitField("NORP", 0, 1),
+            BitField("VTIME", 0, 1),
+            BitField("RTTL", 0, 1),
+            BitField("MPAS", 0, 1),
+        ],
+        # Octet 9
+        [
+            BitField("RDS", 0, 1),
+            BitField("DDDS", 0, 1),
+            BitField("ETHAR", 0, 1),
+            BitField("CIOT", 0, 1),
+            BitField("MT_EDT", 0, 1),
+            BitField("GPQM", 0, 1),
+            BitField("QFQM", 0, 1),
+            BitField("ATSSS_LL", 0, 1),
+        ],
+        # Octet 10
+        [
+            BitField("DNSTS", 0, 1),
+            BitField("IPREP", 0, 1),
+            BitField("RESPS", 0, 1),
+            BitField("UPBER", 0, 1),
+            BitField("L2TP", 0, 1),
+            BitField("NSPOC", 0, 1),
+            BitField("QUASF", 0, 1),
+            BitField("RTTWP", 0, 1),
+        ],
+        # Octet 11
+        [
+            BitField("MPQUIC_UDP", 0, 1),
+            BitField("AFSFC", 0, 1),
+            BitField("UPIDP", 0, 1),
+            BitField("RATP", 0, 1),
+            BitField("EPPPI", 0, 1),
+            BitField("PSUPRM", 0, 1),
+            BitField("MBSN4", 0, 1),
+            BitField("DRQOS", 0, 1),
+        ],
+        # Octet 12
+        [
+            BitField("EML4S", 0, 1),
+            BitField("DETNET", 0, 1),
+            BitField("QMCON", 0, 1),
+            BitField("N6JEDB", 0, 1),
+            BitField("DRTSC", 0, 1),
+            BitField("TSCTS", 0, 1),
+            BitField("DBDM", 0, 1),
+            BitField("REDSM", 0, 1),
+        ],
+        # Octet 13
+        [
+            BitField("UN6TU", 0, 1),
+            BitField("UMN6IP", 0, 1),
+            BitField("UPSBIES", 0, 1),
+            BitField("MT_SDT", 0, 1),
+            BitField("EDBNC", 0, 1),
+            BitField("QMDRM", 0, 1),
+            BitField("CN_TL", 0, 1),
+            BitField("PDUSM", 0, 1),
+        ],
+        # Octet 14
+        [
+            BitField("MUXMF", 0, 1),
+            BitField("DYNTR", 0, 1),
+            BitField("MPQUIC_E", 0, 1),
+            BitField("MPQUIC_IP", 0, 1),
+            BitField("USHPH", 0, 1),
+            BitField("NATPUB", 0, 1),
+            BitField("UN6DM", 0, 1),
+            BitField("MBSCH", 0, 1),
+        ],
+        # Octet 15
+        [
+            BitField("NLMAT", 0, 1),
+            BitField("PAPFD", 0, 1),
+            BitField("QMABR", 0, 1),
+            BitField("UDPOPT", 0, 1),
+            BitField("PSITLM", 0, 1),
+            BitField("ULM", 0, 1),
+            BitField("MOQ", 0, 1),
+            BitField("CONUDP", 0, 1),
+        ],
+        # Octet 16
+        [
+            XBitField("spare_oct16", 0, 6),
+            BitField("SCONE", 0, 1),
+            BitField("UHRR", 0, 1),
+        ],
+    ]) + [
         ExtraDataField("extra_data"),
     ]
 
@@ -1502,12 +1641,29 @@ class IE_BAR_Id(IE_Base):
 
 
 class IE_CPFunctionFeatures(IE_Base):
+    # 3GPP TS 29.244 V20.1.0 clause 8.2.58, Table 8.2.58-1
     name = "IE CP Function Features"
     ie_type = 89
-    fields_desc = IE_Base.fields_desc + [
-        XBitField("spare", 0, 6),
-        BitField("OVRL", 0, 1),
-        BitField("LOAD", 0, 1),
+    fields_desc = IE_Base.fields_desc + _pfcp_feature_octets(1, [
+        # Octet 5
+        [
+            BitField("UIAUR", 0, 1),
+            BitField("ARDR", 0, 1),
+            BitField("MPAS", 0, 1),
+            BitField("BUNDL", 0, 1),
+            BitField("SSET", 0, 1),
+            BitField("EPFAR", 0, 1),
+            BitField("OVRL", 0, 1),
+            BitField("LOAD", 0, 1),
+        ],
+        # Octet 6
+        [
+            XBitField("spare", 0, 5),
+            BitField("PAPFD", 0, 1),
+            BitField("RPGUR", 0, 1),
+            BitField("PSUCC", 0, 1),
+        ],
+    ]) + [
         ExtraDataField("extra_data"),
     ]
 
