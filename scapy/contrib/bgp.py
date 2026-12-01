@@ -2648,6 +2648,8 @@ bind_layers(BGPHeader, BGPUpdate, {"type": 2})
 bind_layers(BGPHeader, BGPNotification, {"type": 3})
 bind_layers(BGPHeader, BGPKeepAlive, {"type": 4})
 bind_layers(BGPHeader, BGPRouteRefresh, {"type": 5})
+# The COMMUNITIES attribute value is a list of 4-byte communities
+bind_layers(BGPPACommunity, BGPPACommunity)
 
 # When loading the module, display the current module configuration.
 log_runtime.warning(
