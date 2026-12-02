@@ -4237,6 +4237,48 @@ for _pi, (_pp_got, _pp_exp) in enumerate(zip(_pp_soft_rx_results, _pp_native_msg
 
 ############
 ############
++ Review regressions
+
+= Raw CAN socket selects soft J1939 when native mode is enabled
+from unittest.mock import patch
+from scapy.config import conf
+from scapy.contrib.j1939 import J1939Socket, J1939SoftSocket
+from scapy.layers.can import CAN
+from test.testsocket import TestSocket, cleanup_testsockets
+native_setting = conf.contribs.setdefault('J1939', {}).get('use-can-j1939-kernel-module')
+try:
+    conf.contribs['J1939']['use-can-j1939-kernel-module'] = True
+    with TestSocket(CAN) as raw_socket:
+        with J1939Socket(raw_socket, src_addr=0xF1) as wrapped:
+            assert isinstance(wrapped, J1939SoftSocket)
+        with J1939Socket(can_socket=raw_socket, src_addr=0xF1) as wrapped:
+            assert isinstance(wrapped, J1939SoftSocket)
+finally:
+    conf.contribs['J1939']['use-can-j1939-kernel-module'] = native_setting
+
+cleanup_testsockets()
+
+= J1939.to_can retains both data field and payload
+from scapy.contrib.j1939 import J1939
+from scapy.packet import Raw
+both = J1939(data=b'\x01', pgn=0xFECA, src=0x20) / Raw(b'\x02')
+assert bytes(both) == b'\x01\x02'
+assert both.to_can().data == bytes(both)
+
+= Unmatched TP controls require opt in and respect the PGN filter
+from scapy.contrib.j1939 import J1939, J1939TPImplementation, J1939_CAN, J1939_TP_CM_CTS, J1939_TP_CM_ABORT
+from scapy.layers.can import CAN
+from test.testsocket import TestSocket, cleanup_testsockets
+for include_tp_cm, pgn_filter, expected in ((False, 0xFECA, 0), (True, 0xFECB, 0), (True, 0xFECA, 2)):
+    raw_socket = TestSocket(CAN)
+    impl = J1939TPImplementation(raw_socket, src_addr=0xF1, pgn_filter=pgn_filter, include_tp_cm=include_tp_cm)
+    for control in (J1939_TP_CM_CTS(pgn=0xFECA), J1939_TP_CM_ABORT(pgn=0xFECA)):
+        frame = J1939_CAN.from_can((J1939(pgn=0xEC00, src=0x20, dst=0xF1) / control).to_can())
+        impl._on_tp_cm(frame)
+    assert len(impl.rx_queue._ObjectPipe__queue) == expected
+    impl.close(timeout=0)
+
+cleanup_testsockets()
 + J1939SoftSocket – transport-protocol robustness regression tests
 ~ not_pypy
 # Each case here reproduces a defect that shipped in the first version of

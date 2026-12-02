@@ -315,6 +315,12 @@ dm1_raw = J1939Dm1(bytes(J1939Dm1()) + b"pad")
 assert dm1_raw.haslayer(Raw)
 assert bytes(dm1_raw[Raw]) == b"pad"
 
+= DM15 EDC parameter uses little endian wire order
+from scapy.contrib.automotive.j1939.j1939_dm import J1939Dm15
+edc_packet = J1939Dm15(edc_parameter=0x1234)
+assert bytes(edc_packet)[6:8] == b'\x34\x12'
+assert J1939Dm15(bytes(edc_packet)).edc_parameter == 0x1234
+
 + J1939Dm15 — Creation, PGN and answers() tests
 
 = J1939Dm15 structure, PGN and fields

@@ -45,6 +45,7 @@ from scapy.fields import (
     PacketListField,
     StrFixedLenField,
     XLEIntField,
+    XLEShortField,
     XShortField,
 )
 from scapy.packet import Packet, bind_layers
@@ -292,7 +293,7 @@ class J1939Dm15(Packet):
         # Byte 5: data length
         ByteField("length", 0),
         # Bytes 6-7: EDC parameter / seed
-        XShortField("edc_parameter", 0xFFFF),
+        XLEShortField("edc_parameter", 0xFFFF),
     ]
 
     def answers(self, other):

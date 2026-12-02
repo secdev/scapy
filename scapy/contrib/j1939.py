@@ -332,7 +332,7 @@ class J1939(Packet):
     def to_can(self):
         # type: () -> CAN
         """Convert this J1939 frame into a standard :class:`~scapy.layers.can.CAN` packet."""  # noqa: E501
-        data = bytes(self.payload) if self.payload else self.data
+        data = bytes(self)
         pkt = CAN(
             flags="extended",
             identifier=self.to_can_id(),
@@ -1370,8 +1370,7 @@ class NativeJ1939Socket(SuperSocket):
 
         # Extract payload bytes
         if isinstance(x, J1939):
-            x_data = getattr(x, "data", None)
-            data = x_data if isinstance(x_data, bytes) else raw(x)
+            data = raw(x)
             dst_pgn = x.pgn if x.pgn != 0 else socket.J1939_NO_PGN
             dst_addr = x.dst
             priority = x.priority
@@ -1845,7 +1844,9 @@ class J1939TPImplementation:
             if (self.tx_state == _J1939_TX_RTS_WAIT_CTS and
                     sa == self.tx_peer_sa and cts.pgn == self.tx_pgn):
                 self._tx_handle_cts(cts)
-            else:
+            elif self.include_tp_cm and (
+                    self.pgn_filter == socket.J1939_NO_PGN or
+                    cts.pgn == self.pgn_filter):
                 msg = self.basecls(data, pgn=j.pgn, src=j.src, dst=j.dst,
                                    priority=j.priority)
                 self.rx_queue.send((msg, j.time))
@@ -1889,7 +1890,9 @@ class J1939TPImplementation:
                     abort.pgn == session.pgn:
                 self._rx_drop(session, "aborted by peer")
                 aborted = True
-            if not aborted:
+            if (not aborted and self.include_tp_cm and abort is not None and
+                    (self.pgn_filter == socket.J1939_NO_PGN or
+                     abort.pgn == self.pgn_filter)):
                 msg = self.basecls(data, pgn=j.pgn, src=j.src, dst=j.dst,
                                    priority=j.priority)
                 self.rx_queue.send((msg, j.time))
@@ -2612,9 +2615,11 @@ def J1939Socket(*args, **kwargs):
     via ``conf.contribs['J1939']['use-can-j1939-kernel-module'] = True``;
     otherwise dispatches to :class:`J1939SoftSocket`.
     """
-    if LINUX and conf.contribs.get('J1939', {}).get(
+    can_socket = args[0] if args else kwargs.get('can_socket')
+    use_native = conf.contribs.get('J1939', {}).get(
         'use-can-j1939-kernel-module', False
-    ):
+    )
+    if LINUX and use_native and not isinstance(can_socket, SuperSocket):
         return NativeJ1939Socket(*args, **kwargs)
     return J1939SoftSocket(*args, **kwargs)
 

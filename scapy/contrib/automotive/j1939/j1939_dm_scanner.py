@@ -385,6 +385,7 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                 log_j1939.debug(
                     "pgn_scan: probing DA=0x%02X PGN=0x%04X", target_da, pgn,
                 )
+                probe_start = time.monotonic()
                 active_sock.sniff(
                     prn=_rx,
                     timeout=sniff_time,
@@ -393,7 +394,9 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                     stop_filter=lambda pkt: response is not None,
                 )
 
-                extra = j1939_inter_probe_delay(bitrate, busload, 3, 8, sniff_time)
+                extra = j1939_inter_probe_delay(
+                    bitrate, busload, 3, 8, time.monotonic() - probe_start,
+                )
                 if extra > 0.0:
                     time.sleep(extra)
 

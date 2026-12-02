@@ -1460,6 +1460,33 @@ with TestSocket(CAN) as tester_sock, TestSocket(CAN) as ecu_sock:
         t.join(timeout=1.0)
         cleanup_testsockets()
 
++ Review pacing regression
+
+= Fast DM responses still respect the configured bus load
+import time
+from scapy.contrib.automotive.ecu import EcuState
+from scapy.contrib.automotive.j1939.j1939_dm_scanner import J1939_PGN_Enumerator
+from scapy.contrib.j1939 import J1939
+from scapy.layers.can import CAN
+from test.testsocket import TestSocket, cleanup_testsockets
+class TimedDMSocket(TestSocket):
+    def __init__(self):
+        super().__init__(CAN)
+        self.send_times = []
+    def send(self, packet):
+        self.send_times.append(time.monotonic())
+        return super().send(packet)
+
+with TimedDMSocket() as dm_socket:
+    for pgn in (0xFECA, 0xFECB):
+        dm_socket.ins.send(bytes(J1939(pgn=pgn, src=0x20).to_can()))
+    enumerator = J1939_PGN_Enumerator()
+    enumerator.execute(dm_socket, EcuState(), pgns=[0xFECA, 0xFECB], target_da=0x20, sniff_time=0.1, bitrate=1000, busload=1)
+    assert len(dm_socket.send_times) == 2
+    assert dm_socket.send_times[1] - dm_socket.send_times[0] >= 0.20
+
+cleanup_testsockets()
+
 + J1939_DM_Scanner Automotive Framework Classes
 ~ automotive_comm
 

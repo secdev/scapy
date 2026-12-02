@@ -392,9 +392,15 @@ def j1939_get_sock(
         raw = inner_sock
 
     if isinstance(raw, (J1939SoftSocket, NativeJ1939Socket)):
+        previous_tp_cm = None
+        if isinstance(raw, J1939SoftSocket) and include_tp_cm:
+            previous_tp_cm = raw.impl.include_tp_cm
+            raw.impl.include_tp_cm = True
         try:
             yield raw
         finally:
+            if previous_tp_cm is not None:
+                raw.impl.include_tp_cm = previous_tp_cm
             if close_raw:
                 try:
                     raw.close()
@@ -523,6 +529,7 @@ def _j1939_scan_broadcast_loop(
                 for req in build_probes(_sa):
                     if stop_event is not None and stop_event.is_set():
                         break
+                    probe_start = time.monotonic()
                     ans, _ = j_sock.sr(
                         req, multi=True, timeout=listen_time, verbose=False
                     )
@@ -543,10 +550,12 @@ def _j1939_scan_broadcast_loop(
                             found[sa].append(
                                 J1939ScanResult(packet=rcv, scanner_src=_sa)
                             )
-
-        _extra = j1939_inter_probe_delay(bitrate, busload, tx_dlc, rx_dlc, listen_time)
-        if _extra > 0.0:
-            time.sleep(_extra)
+                    extra = j1939_inter_probe_delay(
+                        bitrate, busload, tx_dlc, rx_dlc,
+                        time.monotonic() - probe_start,
+                    )
+                    if extra > 0.0:
+                        time.sleep(extra)
 
     return found
 
@@ -565,10 +574,10 @@ def _j1939_scan_sweep_loop(
     bitrate=J1939_DEFAULT_BITRATE,  # type: int
     busload=J1939_DEFAULT_BUSLOAD,  # type: float
     reconnect_handler=None,  # type: Optional[Callable[[], SuperSocket]]
+    include_tp_cm=False,  # type: bool
     tx_dlc=3,  # type: int
     rx_dlc=8,  # type: int
     num_tx_probes=1,  # type: int
-    pace_per_sa=False,  # type: bool
     found=None,  # type: Optional[Dict[int, List[J1939ScanResult]]]
 ):
     # type: (...) -> Dict[int, List[J1939ScanResult]]
@@ -580,16 +589,8 @@ def _j1939_scan_sweep_loop(
     if found is None:
         found = {}
 
-    def _calc_extra():
-        # type: () -> float
-        tx_bits = num_tx_probes * (67 + tx_dlc * 8)
-        return max(
-            0.0,
-            (tx_bits + 67 + rx_dlc * 8) / (bitrate * busload) - sniff_time,
-        )
-
     with (
-        j1939_get_sock(sock)
+        j1939_get_sock(sock, include_tp_cm=include_tp_cm)
         if reconnect_handler is None
         else contextlib.nullcontext(sock)
     ) as base_j_sock:
@@ -602,12 +603,25 @@ def _j1939_scan_sweep_loop(
 
             _da = da
             with j1939_get_sock(
-                base_j_sock, reconnect_handler=reconnect_handler, target_sa=_da
+                base_j_sock, reconnect_handler=reconnect_handler,
+                target_sa=_da, include_tp_cm=include_tp_cm,
             ) as j_sock:
+                original_src = (
+                    j_sock.src_addr if isinstance(j_sock, J1939SoftSocket) else None
+                )
                 for _sa in src_addrs:
                     if stop_event is not None and stop_event.is_set():
                         break
-                    resps = probe_step(j_sock, _da, _sa)
+                    if original_src is not None:
+                        j_sock.src_addr = _sa
+                        j_sock.impl.src_addr = _sa
+                    probe_start = time.monotonic()
+                    try:
+                        resps = probe_step(j_sock, _da, _sa)
+                    finally:
+                        if original_src is not None:
+                            j_sock.src_addr = original_src
+                            j_sock.impl.src_addr = original_src
                     if resps:
                         resp_list = resps if isinstance(resps, list) else [resps]
                         for pkt in resp_list:
@@ -620,15 +634,11 @@ def _j1939_scan_sweep_loop(
                             found[_da].append(
                                 J1939ScanResult(packet=pkt, scanner_src=_sa)
                             )
-                    if pace_per_sa:
-                        _extra = _calc_extra()
-                        if _extra > 0.0:
-                            time.sleep(_extra)
-
-            if not pace_per_sa:
-                _extra = _calc_extra()
-                if _extra > 0.0:
-                    time.sleep(_extra)
+                    tx_bits = num_tx_probes * (67 + tx_dlc * 8)
+                    min_cycle = (tx_bits + 67 + rx_dlc * 8) / (bitrate * busload)
+                    extra = max(0.0, min_cycle - (time.monotonic() - probe_start))
+                    if extra > 0.0:
+                        time.sleep(extra)
 
     return found
 
@@ -963,6 +973,7 @@ def j1939_scan_rts_probe(
         bitrate=bitrate,
         busload=busload,
         reconnect_handler=reconnect_handler,
+        include_tp_cm=True,
         tx_dlc=8,
         rx_dlc=8,
     )
@@ -1149,7 +1160,6 @@ def j1939_scan_uds(
         tx_dlc=8,
         rx_dlc=8,
         num_tx_probes=len(reqs),
-        pace_per_sa=True,
         found=found,
     )
 

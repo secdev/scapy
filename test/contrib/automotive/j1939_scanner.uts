@@ -2744,6 +2744,69 @@ if _ts is not None and _ts.is_alive():
 
 True
 
++ Review regressions
+
+= RTS scan receives a CTS addressed to the probe source address
+import threading
+from scapy.contrib.automotive.j1939.j1939_scanner import j1939_scan_rts_probe
+from scapy.contrib.j1939 import J1939, J1939_TP_CM_CTS, J1939_PGN_TP_CM
+from scapy.layers.can import CAN
+from test.testsocket import TestSocket, cleanup_testsockets
+with TestSocket(CAN) as raw_socket, TestSocket(CAN) as peer:
+    raw_socket.pair(peer)
+    def respond_to_rts():
+        probes = peer.sniff(count=1, timeout=1)
+        assert probes
+        peer.send((J1939(pgn=J1939_PGN_TP_CM, src=0x20, dst=0xF1) / J1939_TP_CM_CTS(pgn=0xFF)).to_can())
+    responder = threading.Thread(target=respond_to_rts)
+    responder.start()
+    found = j1939_scan_rts_probe(raw_socket, scan_range=[0x20], src_addrs=[0xF1], sniff_time=0.25)
+    responder.join(timeout=2)
+    assert 0x20 in found
+    assert found[0x20][0].packet.haslayer(J1939_TP_CM_CTS)
+
+cleanup_testsockets()
+
+= Broadcast scanner spaces consecutive requests by the configured bus load
+import time
+from contextlib import nullcontext
+from unittest.mock import patch
+from scapy.contrib.automotive.j1939.j1939_scanner import j1939_scan_addr_claim
+class TimedBroadcastSocket:
+    def __init__(self):
+        self.times = []
+    def sr(self, request, **kwargs):
+        self.times.append(time.monotonic())
+        return [], []
+
+timed_broadcast = TimedBroadcastSocket()
+with patch('scapy.contrib.automotive.j1939.j1939_scanner.j1939_get_sock', return_value=nullcontext(timed_broadcast)):
+    j1939_scan_addr_claim(timed_broadcast, src_addrs=[0xF1, 0xF2], listen_time=0.1, bitrate=1000, busload=1)
+
+assert len(timed_broadcast.times) == 2
+assert timed_broadcast.times[1] - timed_broadcast.times[0] >= 0.20
+True
+
+= Sweep scanner spaces fast probe responses within one destination address
+import time
+from contextlib import nullcontext
+from unittest.mock import patch
+from scapy.contrib.automotive.j1939.j1939_scanner import _j1939_scan_sweep_loop
+class TimedSweepSocket:
+    pass
+
+timed_sweep = TimedSweepSocket()
+sweep_times = []
+def fast_probe(sock, da, sa):
+    sweep_times.append(time.monotonic())
+
+with patch('scapy.contrib.automotive.j1939.j1939_scanner.j1939_get_sock', return_value=nullcontext(timed_sweep)):
+    _j1939_scan_sweep_loop(timed_sweep, [0x20], [0xF1, 0xF2], [0xF9], fast_probe, 'pace', sniff_time=0.1, bitrate=1000, busload=1)
+
+assert len(sweep_times) == 2
+assert sweep_times[1] - sweep_times[0] >= 0.20
+True
+
 + Core Scan Execution Engines tests
 
 = _j1939_scan_broadcast_loop basic operation, matching, noise suppression, and stop_event
