@@ -49,16 +49,19 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Set,
     TYPE_CHECKING,
+    Tuple,
     Type,
     Union,
+    cast,
 )
 
 if TYPE_CHECKING:
     from threading import Event
     from scapy.supersocket import SuperSocket
 
-from scapy.contrib.automotive.ecu import EcuState
+from scapy.contrib.automotive.ecu import EcuResponse, EcuState
 from scapy.contrib.automotive.j1939.j1939_scanner import (
     J1939_ACK_CTRL_NACK,
     J1939_DEFAULT_BITRATE,
@@ -75,6 +78,7 @@ from scapy.contrib.j1939 import (
     J1939Ack,
     J1939Request,
     J1939_GLOBAL_ADDRESS,
+    J1939_PGN_ACK,
     J1939_PGN_REQUEST,
     J1939_PGN_TP_CM,
     J1939_TP_CM_ABORT,
@@ -167,7 +171,7 @@ class J1939PgnScanResult:
     :param pgn: PGN number that was requested
     :param supported: ``True`` if the ECU replied with the requested PGN
     :param name: human-readable name for the PGN
-    :param packet: the first CAN response received (``None`` on timeout)
+    :param packet: the first matching CAN response (``None`` on timeout)
     :param error: ``None`` when supported; ``"NACK"`` for negative ack;
                   ``"Timeout"`` when no reply; ``"Aborted"`` if stopped early
     """
@@ -181,6 +185,8 @@ class J1939PgnScanResult:
 
 class J1939_PGN_Enumerator(ServiceEnumerator):
     """Enumerator for J1939 Parameter Group Numbers (PGNs)."""
+
+    _default_pgns = ()  # type: Union[Tuple[int, ...], Dict[str, int]]
 
     _supported_kwargs = copy.copy(ServiceEnumerator._supported_kwargs)
     _supported_kwargs.update({
@@ -200,12 +206,56 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
     def __init__(self):
         # type: () -> None
         super(J1939_PGN_Enumerator, self).__init__()
-        self.pgn_results = {}  # type: Dict[Any, J1939PgnScanResult]
+        # Map input keys to the stored results from the most recent execution.
+        self._pgn_result_index = {}  # type: Dict[Any, Tuple[int, Optional[int], bool]]
+
+    @property
+    def pgn_results(self):
+        # type: () -> Dict[Any, J1939PgnScanResult]
+        results = {}
+        for key, (pgn, index, aborted) in self._pgn_result_index.items():
+            response = None
+            if index is not None:
+                result = self.results[index]
+                response = cast(Optional[CAN], result.resp)
+                if (response is not None and result.resp_ts is not None and
+                        response.time != result.resp_ts):
+                    response = response.copy()
+                    response.time = result.resp_ts
+            negative = response is not None and self._is_negative_response(response)
+            error = None
+            if negative:
+                error = "NACK"
+            elif response is None:
+                error = "Aborted" if aborted else "Timeout"
+            results[key] = J1939PgnScanResult(
+                pgn, response is not None and not negative,
+                name=key if isinstance(key, str) else "PGN_0x{:04X}".format(pgn),
+                packet=response, error=error,
+            )
+        return results
+
+    @property
+    def supported_responses(self):
+        # type: () -> List[EcuResponse]
+        responses = {}  # type: Dict[bytes, Tuple[Packet, Set[EcuState]]]
+        for result in self.results_with_positive_response:
+            _, states = responses.setdefault(bytes(result.resp), (result.resp, set()))
+            states.add(result.state)
+        return [EcuResponse(state=list(states), responses=packet)
+                for packet, states in responses.values()]
+
+    def _is_negative_response(self, response):
+        # type: (Packet) -> bool
+        return self._get_negative_response_code(response) == J1939_ACK_CTRL_NACK
 
     @staticmethod
     def _get_negative_response_code(resp):
         # type: (Packet) -> int
         ack = resp.getlayer(J1939Ack) if resp is not None else None
+        if (ack is None and isinstance(resp, CAN) and
+                ((resp.identifier >> 8) & 0x1FF00) == J1939_PGN_ACK):
+            ack = J1939.from_can(resp).getlayer(J1939Ack)
         if ack is not None:
             return ack.ctrl
         return getattr(resp, "negativeResponseCode", 0)
@@ -224,15 +274,13 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
 
     def _get_initial_requests(self, **kwargs):
         # type: (Any) -> Iterable[Packet]
-        pgns = kwargs.get("pgns", [])
+        pgns = kwargs.get("pgns")
+        if pgns is None:
+            pgns = self._default_pgns
         target_da = kwargs.get("target_da", 0x00)
         src_addr = kwargs.get("src_addr", 0xF9)
-        if isinstance(pgns, dict):
-            items = list(pgns.items())
-        else:
-            items = [(pgn, pgn) for pgn in pgns]
 
-        for _, pgn in items:
+        for pgn in pgns.values() if isinstance(pgns, dict) else pgns:
             yield J1939(
                 pgn=J1939_PGN_REQUEST,
                 dst=target_da,
@@ -242,97 +290,75 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                 req_pgn=pgn,
             )
 
-    def execute(self, socket, state, **kwargs):
-        # type: (Any, EcuState, Any) -> None
-        target_da = kwargs.get("target_da", 0x00)
-        pgns = kwargs.get("pgns", [])
-        src_addr = kwargs.get("src_addr", 0xF9)
-        sniff_time = kwargs.get("sniff_time", 1.0)
-        stop_event = kwargs.get("stop_event")
-        bitrate = kwargs.get("bitrate", J1939_DEFAULT_BITRATE)
-        busload = kwargs.get("busload", J1939_DEFAULT_BUSLOAD)
-        reset_handler = kwargs.get("reset_handler")
-        reconnect_handler = kwargs.get("reconnect_handler")
-        reconnect_retries = kwargs.get("reconnect_retries", 5)
-        retry_delay = kwargs.get("retry_delay", 1.0)
-
-        if isinstance(pgns, dict):
-            items = list(pgns.items())
-        else:
-            items = [(pgn, pgn) for pgn in pgns]
-
-        results = {}  # type: Dict[Any, J1939PgnScanResult]
+    def execute(
+        self,
+        socket,  # type: SuperSocket
+        state,  # type: EcuState
+        *,
+        target_da=0x00,  # type: int
+        pgns=None,  # type: Optional[Union[Iterable[int], Dict[Any, int]]]
+        src_addr=0xF9,  # type: int
+        sniff_time=1.0,  # type: float
+        stop_event=None,  # type: Optional[Event]
+        bitrate=J1939_DEFAULT_BITRATE,  # type: int
+        busload=J1939_DEFAULT_BUSLOAD,  # type: float
+        reset_handler=None,  # type: Optional[Callable[[], None]]
+        reconnect_handler=None,  # type: Optional[Callable[[], SuperSocket]]
+        reconnect_retries=5,  # type: int
+        retry_delay=1.0,  # type: float
+        **kwargs  # type: Any
+    ):
+        # type: (...) -> None
+        if pgns is None:
+            pgns = self._default_pgns
+        if not isinstance(pgns, dict):
+            pgns = list(pgns)
+        requests = list(self._get_initial_requests(
+            pgns=pgns, target_da=target_da, src_addr=src_addr,
+        ))
+        self._pgn_result_index.clear()
         active_sock = socket
-        num_items = len(items)
-
-        send_sock = rx_sock = active_sock
-        close_rx = False
-
-        requests = list(self._get_initial_requests(**kwargs))
+        reconnect_sock = None
 
         try:
-            for i, ((key, pgn), req_pkt) in enumerate(zip(items, requests)):
-                name_str = (
-                    str(key) if isinstance(key, str) else "PGN_0x{:04X}".format(pgn)
-                )
+            for i, (key, request) in enumerate(zip(pgns, requests)):
+                pgn = request[J1939Request].req_pgn
                 if stop_event is not None and stop_event.is_set():
-                    results[key] = J1939PgnScanResult(
-                        pgn, False, name=name_str, error="Aborted"
-                    )
+                    self._pgn_result_index[key] = (pgn, None, True)
                     break
 
-                res_list = []  # type: List[J1939PgnScanResult]
+                req = request.to_can()
+                response = None  # type: Optional[CAN]
 
                 def _rx(pkt):
-                    # type: (CAN) -> None
-                    if res_list:
+                    # type: (Packet) -> None
+                    nonlocal response
+                    if response is not None:
                         return
                     if stop_event is not None and stop_event.is_set():
                         return
-                    if hasattr(pkt, "flags") and not pkt.flags.extended:
+                    if isinstance(pkt, J1939):
+                        sa = pkt.src
+                    elif isinstance(pkt, CAN) and pkt.flags.extended:
+                        sa = pkt.identifier & 0xFF
+                    else:
                         return
-                    sa = (
-                        pkt.identifier & 0xFF
-                        if hasattr(pkt, "identifier")
-                        else getattr(pkt, "src", None)
-                    )
                     if sa != target_da:
                         j1939_emit_sa_filter_warning([active_sock], target_da)
                         return
                     j_pkt = pkt if isinstance(pkt, J1939) else J1939.from_can(pkt)
+                    frame = pkt if isinstance(pkt, CAN) else j_pkt.to_can()
                     if j_pkt.pgn == pgn:
-                        log_j1939.debug(
-                            "pgn_scan: positive response SA=0x%02X PGN=0x%04X",
-                            sa,
-                            pgn,
-                        )
-                        res_list.append(
-                            J1939PgnScanResult(
-                                pgn, True, name=name_str, packet=pkt
-                            )
-                        )
+                        response = frame
                         return
 
-                    tp_cm = (
-                        j_pkt.getlayer(J1939_TP_CM_BAM)
-                        or j_pkt.getlayer(J1939_TP_CM_RTS)
-                    )
-                    if tp_cm is not None and (
-                        (
-                            isinstance(tp_cm, J1939_TP_CM_BAM)
-                            and j_pkt.dst == J1939_GLOBAL_ADDRESS
-                        )
-                        or (
-                            isinstance(tp_cm, J1939_TP_CM_RTS)
-                            and j_pkt.dst == src_addr
-                        )
-                    ) and tp_cm.pgn == pgn:
-                        log_j1939.debug(
-                            "pgn_scan: TP positive response "
-                            "SA=0x%02X PGN=0x%04X",
-                            sa,
-                            pgn,
-                        )
+                    tp_cm = (j_pkt.getlayer(J1939_TP_CM_BAM) or
+                             j_pkt.getlayer(J1939_TP_CM_RTS))
+                    if tp_cm is not None and tp_cm.pgn == pgn and (
+                        (isinstance(tp_cm, J1939_TP_CM_BAM) and
+                         j_pkt.dst == J1939_GLOBAL_ADDRESS) or
+                        (isinstance(tp_cm, J1939_TP_CM_RTS) and j_pkt.dst == src_addr)
+                    ):
                         if isinstance(tp_cm, J1939_TP_CM_RTS):
                             try:
                                 abort_pkt = J1939(
@@ -340,122 +366,80 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                                     pgn=J1939_PGN_TP_CM,
                                     dst=target_da,
                                     src=src_addr,
-                                ) / J1939_TP_CM_ABORT(
-                                    reason=0xFF, pgn=pgn
-                                )
-                                send_sock.send(abort_pkt.to_can())
+                                ) / J1939_TP_CM_ABORT(reason=0xFF, pgn=pgn)
+                                active_sock.send(abort_pkt.to_can())
                             except (AttributeError, OSError) as ex:
                                 log_j1939.debug(
-                                    "pgn_scan: failed to send TP abort to "
-                                    "SA=0x%02X: %s",
-                                    src_addr,
+                                    "pgn_scan: TP abort to SA=0x%02X failed: %s",
+                                    target_da,
                                     ex,
                                 )
-                        res_list.append(
-                            J1939PgnScanResult(
-                                pgn, True, name=name_str, packet=pkt
-                            )
-                        )
+                        response = frame
                         return
 
                     ack = j_pkt.getlayer(J1939Ack)
-                    if (
-                        ack is not None
-                        and ack.ctrl == J1939_ACK_CTRL_NACK
-                        and ack.pgn == pgn
-                    ):
-                        log_j1939.debug(
-                            "pgn_scan: NACK from SA=0x%02X PGN=0x%04X",
-                            sa,
-                            pgn,
-                        )
-                        res_list.append(
-                            J1939PgnScanResult(
-                                pgn,
-                                False,
-                                name=name_str,
-                                packet=pkt,
-                                error="NACK",
-                            )
-                        )
+                    if (ack is not None and ack.ctrl == J1939_ACK_CTRL_NACK and
+                            ack.pgn == pgn):
+                        response = frame
 
-                def _send_probe():
-                    # type: () -> None
-                    send_sock.send(req_pkt.to_can())
-                    log_j1939.debug(
-                        "pgn_scan: probing DA=0x%02X PGN=0x%04X (%s)",
-                        target_da,
-                        pgn,
-                        name_str,
-                    )
-
-                rx_sock.sniff(
+                log_j1939.debug(
+                    "pgn_scan: probing DA=0x%02X PGN=0x%04X", target_da, pgn,
+                )
+                active_sock.sniff(
                     prn=_rx,
                     timeout=sniff_time,
                     store=False,
-                    started_callback=_send_probe,
-                    stop_filter=lambda _: bool(res_list),
+                    started_callback=lambda: active_sock.send(req),
+                    stop_filter=lambda pkt: response is not None,
                 )
 
-                _extra = j1939_inter_probe_delay(
-                    bitrate, busload, 3, 8, sniff_time
-                )
-                if _extra > 0.0:
-                    time.sleep(_extra)
+                extra = j1939_inter_probe_delay(bitrate, busload, 3, 8, sniff_time)
+                if extra > 0.0:
+                    time.sleep(extra)
 
-                if res_list:
-                    results[key] = res_list[0]
-                elif stop_event is not None and stop_event.is_set():
-                    results[key] = J1939PgnScanResult(
-                        pgn, False, name=name_str, error="Aborted"
-                    )
-                else:
-                    log_j1939.debug(
-                        "pgn_scan: timeout waiting for DA=0x%02X PGN=0x%04X",
-                        target_da,
-                        pgn,
-                    )
-                    results[key] = J1939PgnScanResult(
-                        pgn, False, name=name_str, error="Timeout"
-                    )
+                aborted = (response is None and stop_event is not None and
+                           stop_event.is_set())
+                # CAN bytes retain the addresses when the result store deduplicates.
+                self._store_result(state, req, response)
+                self._pgn_result_index[key] = (pgn, len(self.results) - 1, aborted)
+                if aborted or self._evaluate_response(
+                    state, req, response,
+                    exit_if_no_answer_received=kwargs.get(
+                        "exit_if_no_answer_received", False,
+                    ),
+                    exit_scan_on_first_negative_response=kwargs.get(
+                        "exit_scan_on_first_negative_response", False,
+                    ),
+                ):
+                    break
 
-                if i < num_items - 1:
+                if i < len(requests) - 1:
                     if reset_handler is not None:
-                        log_j1939.debug(
-                            "pgn_scan: calling reset_handler between probes"
-                        )
+                        log_j1939.debug("pgn_scan: resetting target between probes")
                         reset_handler()
                     if reconnect_handler is not None:
                         log_j1939.debug("pgn_scan: calling reconnect_handler")
-                        if close_rx:
-                            rx_sock.close()
-                        active_sock = j1939_reconnect_with_retry(
+                        if reconnect_sock is not None:
+                            reconnect_sock.close()
+                            reconnect_sock = None
+                        reconnect_sock = j1939_reconnect_with_retry(
                             reconnect_handler,
                             reconnect_retries=reconnect_retries,
                             retry_delay=retry_delay,
                             stop_event=stop_event,
                         )
-                        send_sock = rx_sock = active_sock
-                        close_rx = True
+                        active_sock = reconnect_sock
         finally:
-            if close_rx:
-                rx_sock.close()
+            if reconnect_sock is not None:
+                reconnect_sock.close()
 
-        self.pgn_results = results
         self._state_completed[state] = True
 
 
 class J1939_DM_Enumerator(J1939_PGN_Enumerator):
     """Enumerator for SAE J1939-73 Diagnostic Message PGNs."""
 
-    def _get_initial_requests(self, **kwargs):
-        # type: (Any) -> Iterable[Packet]
-        kwargs_copy = dict(kwargs)
-        if "pgns" not in kwargs_copy or kwargs_copy["pgns"] is None:
-            kwargs_copy["pgns"] = J1939_DM_PGNS
-        return super(J1939_DM_Enumerator, self)._get_initial_requests(
-            **kwargs_copy
-        )
+    _default_pgns = J1939_DM_PGNS
 
 
 class J1939_DM_Scanner(AutomotiveTestCaseExecutor):
@@ -473,7 +457,7 @@ class J1939_DM_Scanner(AutomotiveTestCaseExecutor):
 def j1939_scan_pgns(
     sock,  # type: SuperSocket
     target_da,  # type: int
-    pgns,  # type: Union[List[int], Dict[Any, int]]
+    pgns,  # type: Union[Iterable[int], Dict[Any, int]]
     src_addr=0xF9,  # type: int
     sniff_time=1.0,  # type: float
     stop_event=None,  # type: Optional[Event]
@@ -498,7 +482,7 @@ def j1939_scan_pgns(
 
     :param sock: raw CAN socket
     :param target_da: destination address of the ECU to probe (0x00–0xFD)
-    :param pgns: dict mapping names to PGN numbers or list of PGN numbers
+    :param pgns: dict mapping names to PGN numbers or iterable of PGN numbers
     :param src_addr: source address used in outgoing probes (default 0xF9)
     :param sniff_time: per-PGN listen time in seconds (default 1.0)
     :param stop_event: optional :class:`threading.Event` to abort early
@@ -514,12 +498,8 @@ def j1939_scan_pgns(
     if busload <= 0.0 or busload > 1.0:
         raise ValueError("busload must be in range (0.0, 1.0], got {}".format(busload))
 
-    if isinstance(pgns, dict):
-        items = list(pgns.items())
-    else:
-        items = [(pgn, pgn) for pgn in pgns]
-
     if stop_event is not None and stop_event.is_set():
+        items = pgns.items() if isinstance(pgns, dict) else ((pgn, pgn) for pgn in pgns)
         return {
             key: J1939PgnScanResult(
                 pgn,
@@ -547,8 +527,9 @@ def j1939_scan_pgns(
     scanner = J1939_DM_Scanner(
         sock,
         test_cases=[enumerator],
-        J1939_PGN_Enumerator_kwargs=tc_kwargs,
-        J1939_DM_Enumerator_kwargs=tc_kwargs,
+        J1939_PGN_Enumerator_kwargs={
+            key: value for key, value in tc_kwargs.items() if value is not None
+        },
     )
     scanner.scan()
     return enumerator.pgn_results

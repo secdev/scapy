@@ -144,6 +144,10 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
         self._requests_per_state_estimated = None  # type: Optional[int]
         self._tester_present_sender = None  # type: Optional[PeriodicSenderThread]
 
+    def _is_negative_response(self, response):
+        # type: (Packet) -> bool
+        return response.service == 0x7f
+
     @staticmethod
     @abc.abstractmethod
     def _get_negative_response_code(resp):
@@ -461,10 +465,11 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
         exit_scan_on_first_negative_response = \
             kwargs.pop("exit_scan_on_first_negative_response", False)
 
-        if exit_scan_on_first_negative_response and response.service == 0x7f:
+        if exit_scan_on_first_negative_response and self._is_negative_response(
+                response):
             return True
 
-        if exit_if_service_not_supported and response.service == 0x7f:
+        if exit_if_service_not_supported and self._is_negative_response(response):
             response_code = self._get_negative_response_code(response)
             if response_code in [0x11, 0x7f]:
                 names = {0x11: "serviceNotSupported",
@@ -515,7 +520,7 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
         retry_if_busy_returncode_count = \
             cast(int, kwargs.pop("retry_if_busy_returncode_count", 3))
 
-        if retry_if_busy_returncode and response.service == 0x7f \
+        if retry_if_busy_returncode and self._is_negative_response(response) \
                 and self._get_negative_response_code(response) == 0x21:
             if self._busy_repeat_request_count[state] < \
                     retry_if_busy_returncode_count:
@@ -550,17 +555,20 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
                         for r in data if r.resp is not None and
                         r.resp_ts is not None]
             unanswered = [r for r in data if r.resp is None]
-            answertimes = [float(x.resp_ts) - float(x.req_ts)
-                           for x in answered]
-            answertimes_nr = [float(x.resp_ts) - float(x.req_ts)
-                              for x in answered if x.resp.service == 0x7f]
-            answertimes_pr = [float(x.resp_ts) - float(x.req_ts)
-                              for x in answered if x.resp.service != 0x7f]
+            answertimes = []
+            answertimes_nr = []
+            answertimes_pr = []
+            for result in answered:
+                elapsed = float(result.resp_ts) - float(result.req_ts)
+                answertimes.append(elapsed)
+                if self._is_negative_response(result.resp):
+                    answertimes_nr.append(elapsed)
+                else:
+                    answertimes_pr.append(elapsed)
 
-            nrs = [r.resp for r in answered if r.resp.service == 0x7f]
             stats.append((desc, "num_answered", str(len(answered))))
             stats.append((desc, "num_unanswered", str(len(unanswered))))
-            stats.append((desc, "num_negative_resps", str(len(nrs))))
+            stats.append((desc, "num_negative_resps", str(len(answertimes_nr))))
 
             for postfix, times in zip(
                     ["", "_nr", "_pr"],
@@ -664,7 +672,7 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
         :return: all results with negative response
         """
         return [r for r in self.results_with_response
-                if r.resp and r.resp.service == 0x7f]
+                if r.resp and self._is_negative_response(r.resp)]
 
     @property
     def results_with_positive_response(self):
@@ -674,7 +682,7 @@ class ServiceEnumerator(AutomotiveTestCase, metaclass=abc.ABCMeta):
         :return: all results with positive response
         """
         return [r for r in self.results_with_response  # noqa: E501
-                if r.resp and r.resp.service != 0x7f]
+                if r.resp and not self._is_negative_response(r.resp)]
 
     @property
     def results_without_response(self):

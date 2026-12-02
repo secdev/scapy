@@ -150,7 +150,6 @@ from scapy.contrib.j1939 import (
     J1939_PGN_DIAG_A,
     J1939_PGN_REQUEST,
     J1939_TP_CM_ABORT,
-    J1939_TP_CM_BAM,
     J1939_TP_CM_CTS,
     J1939_TP_CM_RTS,
     NativeJ1939Socket,
@@ -485,8 +484,8 @@ def _j1939_scan_broadcast_loop(
     sock,  # type: SuperSocket
     src_addrs,  # type: Optional[Iterable[int]]
     build_probes,  # type: Callable[[int], Iterable[Packet]]
-    match_response,  # type: Callable[[Packet], bool]
     log_name,  # type: str
+    match_response=None,  # type: Optional[Callable[[Packet], bool]]
     listen_time=1.0,  # type: float
     noise_ids=None,  # type: Optional[Set[int]]
     force=False,  # type: bool
@@ -530,7 +529,7 @@ def _j1939_scan_broadcast_loop(
                     for _, rcv in ans:
                         if stop_event is not None and stop_event.is_set():
                             break
-                        if match_response(rcv):
+                        if match_response is None or match_response(rcv):
                             sa = rcv.src
                             if not force and noise_ids is not None and sa in noise_ids:
                                 log_j1939.debug(
@@ -722,7 +721,7 @@ def j1939_scan_ecu_id(
     """Enumerate CAs via a global Request for ECU Identification (PGN 64965).
 
     For each address in *src_addrs*, sends a broadcast Request frame and
-    listens for BAM announce headers whose PGN field matches 64965.
+    listens for ECU Identification replies and their BAM announcements.
 
     :param sock: raw CAN socket
     :param src_addrs: list of source addresses to use in requests; defaults
@@ -753,22 +752,10 @@ def j1939_scan_ecu_id(
         )
         return [req]
 
-    def match_resp(rcv):
-        # type: (Packet) -> bool
-        if rcv.pgn == J1939_PGN_ECU_ID:
-            return True
-        bam = rcv.getlayer(J1939_TP_CM_BAM)
-        return bam is not None and bam.pgn == J1939_PGN_ECU_ID
-
-    def on_match(sa, scanner_sa, rcv):
-        # type: (int, int, Packet) -> None
-        log_j1939.debug("ecu_id: BAM from SA=0x%02X", sa)
-
     return _j1939_scan_broadcast_loop(
         sock=sock,
         src_addrs=src_addrs,
         build_probes=make_probes,
-        match_response=match_resp,
         log_name="ecu_id",
         listen_time=listen_time,
         noise_ids=noise_ids,
@@ -780,7 +767,6 @@ def j1939_scan_ecu_id(
         include_tp_cm=True,
         tx_dlc=3,
         rx_dlc=8,
-        on_match=on_match,
     )
 
 

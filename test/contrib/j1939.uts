@@ -5132,6 +5132,10 @@ assert c2.pgn == 0xFECA and c2.src == 0x01 and c2.dst == 0x02 and c2.priority ==
 # clone_with with overrides
 c3 = p.clone_with(pgn=0x1234, src=0x10)
 assert c3.pgn == 0x1234 and c3.src == 0x10 and c3.dst == 0x02 and c3.priority == 3
+assert c3.fields == {}
+c4 = p.clone_with(data=p.data, pgn=0x1234, src=0x10)
+assert c4.fields == {"data": p.data}
+assert bytes(c4) == bytes(p)
 
 # Iteration uses clone_with under the hood
 pkts = [x for x in p]
@@ -5285,6 +5289,44 @@ assert ack.answers(req_feca) == 1
 assert ack.answers(req_fecb) == 0
 assert ack.answers(rts) == 1
 assert ack.answers(J1939_TP_CM_RTS(pgn=0xFECB)) == 0
+
+= Broadcast Requests match only the requested data or its BAM announcement
+def test_broadcast_request_answers():
+    from scapy.contrib.j1939 import (
+        J1939, J1939Ack, J1939Request, J1939Socket, J1939_TP_CM_BAM, J1939_TP_CM_RTS,
+        J1939_GLOBAL_ADDRESS, J1939_PGN_TP_CM,
+    )
+    from scapy.layers.can import CAN
+    from test.testsocket import TestSocket, cleanup_testsockets
+    ecu_id = 0xFDC5
+    request = J1939(src=0xF9, dst=J1939_GLOBAL_ADDRESS) / J1939Request(req_pgn=ecu_id)
+    bam = J1939(pgn=J1939_PGN_TP_CM, src=0x20, dst=J1939_GLOBAL_ADDRESS) / J1939_TP_CM_BAM(
+        pgn=ecu_id, total_size=10, num_packets=2,
+    )
+    direct = J1939(b"ECU ID", pgn=ecu_id, src=0x20)
+    directed_bam = bam.copy()
+    directed_bam.dst = request.src
+    rts = J1939(pgn=J1939_PGN_TP_CM, src=0x20, dst=request.src) / J1939_TP_CM_RTS(
+        pgn=ecu_id, total_size=10, num_packets=2,
+    )
+    nack = J1939(src=0x20, dst=request.src) / J1939Ack(ctrl=1, pgn=ecu_id)
+    wrong_pgn = bam.copy()
+    wrong_pgn[J1939_TP_CM_BAM].pgn = 0xFECA
+    assert direct.answers(request)
+    assert bam.answers(request)
+    assert not directed_bam.answers(request)
+    assert not rts.answers(request)
+    assert not nack.answers(request)
+    assert not wrong_pgn.answers(request)
+    with TestSocket(CAN) as raw_socket:
+        for frame in (nack, wrong_pgn, bam):
+            raw_socket.ins.send(bytes(frame.to_can()))
+        with J1939Socket(raw_socket, src_addr=request.src, include_tp_cm=True) as j_socket:
+            reply = j_socket.sr1(request, timeout=0.25, verbose=False)
+            assert reply[J1939_TP_CM_BAM].pgn == ecu_id
+    cleanup_testsockets()
+
+test_broadcast_request_answers()
 
 = J1939_TP_CM_RTS answers() correlation with J1939Request
 # RTS answers J1939Request with matching PGN

@@ -19,6 +19,7 @@ from scapy.contrib.automotive.j1939.j1939_dm_scanner import (
     j1939_scan_pgns,
 )
 from scapy.contrib.j1939 import (
+    J1939,
     J1939Request,
     J1939_GLOBAL_ADDRESS,
     J1939_NULL_ADDRESS,
@@ -1476,7 +1477,50 @@ scanner.scan()
 assert scanner.scan_completed
 assert 0xFECA in enumerator.pgn_results
 assert enumerator.pgn_results[0xFECA].error == "Timeout"
+stored = enumerator.results_without_response[0]
+assert J1939.from_can(stored.req)[J1939Request].req_pgn == 0xFECA
+assert stored.req_ts > 0
 cleanup_testsockets()
+
+= J1939_PGN_Enumerator stores packet pairs and stops on a requested NACK
+def test_pgn_result_storage():
+    from scapy.contrib.automotive.ecu import EcuState
+    from scapy.contrib.j1939 import J1939, J1939Ack, J1939Request
+    from scapy.layers.can import CAN
+    from test.testsocket import TestSocket
+    enum = J1939_PGN_Enumerator()
+    state = EcuState()
+    positive = J1939(b"data", src=0x20, pgn=0xFECA).to_can()
+    negative = (J1939(src=0x20, dst=0xF9) / J1939Ack(ctrl=1, pgn=0xFECB)).to_can()
+    with TestSocket(CAN) as raw_socket:
+        for frame in (positive, positive, negative):
+            raw_socket.ins.send(bytes(frame))
+        enum.execute(
+            raw_socket, state, target_da=0x20, sniff_time=0.01,
+            pgns={"DM1": 0xFECA, "alias": 0xFECA, "DM2": 0xFECB, "DM3": 0xFECC},
+            exit_scan_on_first_negative_response=True,
+        )
+    assert list(enum.pgn_results) == ["DM1", "alias", "DM2"]
+    assert enum.pgn_results["alias"].name == "alias"
+    assert enum.pgn_results["DM2"].error == "NACK"
+    assert enum.has_completed(state)
+    first, alias, nack = enum.results
+    assert first.req is alias.req and first.resp is alias.resp
+    assert enum.pgn_results["alias"].packet.time == alias.resp_ts
+    assert J1939.from_can(nack.req)[J1939Request].req_pgn == 0xFECB
+    assert enum.results_with_negative_response == [nack]
+    assert len(enum.supported_responses) == 1
+    assert "3 requests were sent" in enum.show(dump=True)
+    with TestSocket(CAN) as raw_socket:
+        enum.execute(
+            raw_socket, EcuState(session=2), target_da=0x21, sniff_time=0.01,
+            pgns=iter([0xFECA, 0xFECB]), exit_if_no_answer_received=True,
+        )
+    assert list(enum.pgn_results) == [0xFECA]
+    assert enum.pgn_results[0xFECA].error == "Timeout"
+    assert J1939.from_can(enum.results[-1].req).dst == 0x21
+
+test_pgn_result_storage()
 
 = J1939PgnScanResult equality and representation
 from scapy.contrib.automotive.j1939.j1939_dm_scanner import J1939PgnScanResult

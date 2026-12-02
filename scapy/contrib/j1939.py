@@ -268,10 +268,9 @@ class J1939(Packet):
     transport-protocol framing (segmentation / reassembly) automatically, so
     ``data`` may be larger than 8 bytes.
 
-    Addressing information – ``priority``, ``pgn``, ``src``, ``dst`` – is
-    stored in :attr:`__slots__` rather than as wire fields (the same approach
-    used by :class:`~scapy.contrib.isotp.ISOTP`).  These attributes are
-    populated by :class:`NativeJ1939Socket` upon reception.
+    The application payload does not contain ``priority``, ``pgn``, ``src`` or
+    ``dst``. These attributes come from the CAN identifier or socket metadata
+    and are stored in :attr:`__slots__`, as with :class:`~scapy.contrib.isotp.ISOTP`.
 
     Example::
 
@@ -298,11 +297,16 @@ class J1939(Packet):
 
     def clone_with(self, payload=None, **kargs):
         # type: (Optional[Any], **Any) -> J1939
+        # Packet iteration clones wire fields. Carry CAN metadata separately.
+        priority = kargs.pop('priority', self.priority)
+        pgn = kargs.pop('pgn', self.pgn)
+        src = kargs.pop('src', self.src)
+        dst = kargs.pop('dst', self.dst)
         pkt = super().clone_with(payload=payload, **kargs)
-        pkt.priority = kargs.get('priority', self.priority)
-        pkt.pgn = kargs.get('pgn', self.pgn)
-        pkt.src = kargs.get('src', self.src)
-        pkt.dst = kargs.get('dst', self.dst)
+        pkt.priority = priority
+        pkt.pgn = pgn
+        pkt.src = src
+        pkt.dst = dst
         return pkt
 
     def copy(self):
@@ -722,6 +726,10 @@ class J1939_TP_CM_RTS(Packet):
         # type: (Packet) -> int
         other_req = other.getlayer(J1939Request)
         if other_req is not None:
+            request = other_req.underlayer
+            if (isinstance(self.underlayer, J1939) and isinstance(request, J1939) and
+                    J1939_GLOBAL_ADDRESS in (self.underlayer.dst, request.dst)):
+                return 0
             return int(self.pgn == other_req.req_pgn)
         if getattr(other, "req_pgn", None) is not None:
             return int(self.pgn == other.req_pgn)
@@ -782,6 +790,9 @@ class J1939_TP_CM_BAM(Packet):
 
     def answers(self, other):
         # type: (Packet) -> int
+        if (isinstance(self.underlayer, J1939) and
+                self.underlayer.dst != J1939_GLOBAL_ADDRESS):
+            return 0
         other_req = other.getlayer(J1939Request)
         if other_req is not None:
             return int(self.pgn == other_req.req_pgn)
@@ -922,6 +933,10 @@ class J1939Ack(Packet):
         other_req = other.getlayer(J1939Request)
         other_rts = other.getlayer(J1939_TP_CM_RTS)
         if other_req is not None:
+            request = other_req.underlayer
+            if (isinstance(self.underlayer, J1939) and isinstance(request, J1939) and
+                    request.dst == J1939_GLOBAL_ADDRESS):
+                return 0
             target_pgn = other_req.req_pgn
         elif other_rts is not None:
             target_pgn = other_rts.pgn
