@@ -33,9 +33,8 @@ assert len(J1939Dtc()) == 4, \
 
 = DTC packing: known raw bytes produce correct field values
 # SPN=100 (0x64), FMI=2, CM=0, OC=5
-# LE bytes: [SPN[7:0], SPN[15:8], FMI|SPN[18:16], OC|CM]
-#          = [0x64,    0x00,       0x10,             0x0A]
-raw = b'\x64\x00\x10\x0a'
+# SPN low bytes, then SPN high bits/FMI, then CM/OC.
+raw = b'\x64\x00\x02\x05'
 dtc = J1939Dtc(raw)
 assert dtc.SPN == 100, "SPN: expected 100, got {}".format(dtc.SPN)
 assert dtc.FMI == 2,   "FMI: expected 2, got {}".format(dtc.FMI)
@@ -44,8 +43,13 @@ assert dtc.OC  == 5,   "OC: expected 5, got {}".format(dtc.OC)
 
 = DTC unpacking: field values produce correct raw bytes
 dtc = J1939Dtc(SPN=100, FMI=2, CM=0, OC=5)
-assert bytes(dtc) == b'\x64\x00\x10\x0a', \
-    "Expected 64 00 10 0a, got {}".format(bytes(dtc).hex())
+assert bytes(dtc) == b'\x64\x00\x02\x05', \
+    "Expected 64 00 02 05, got {}".format(bytes(dtc).hex())
+
+= DTC known J1939-73 wire bytes decode SPN, FMI, OC, and CM
+dtc = J1939Dtc(bytes.fromhex('be 00 02 01'))
+assert (dtc.SPN, dtc.FMI, dtc.OC, dtc.CM) == (190, 2, 1, 0)
+assert bytes(J1939Dtc(SPN=190, FMI=2, OC=1, CM=0)) == bytes.fromhex('be 00 02 01')
 
 = DTC round-trip: build then parse recovers all fields
 for spn, fmi, cm, oc in [
@@ -160,15 +164,20 @@ assert J1939_PGN_DM13 == 57088
 = DM13 instantiation with default values
 dm13 = J1939Dm13()
 assert dm13.PGN == 57088
-assert dm13.hold_signal == 0xFF
+assert dm13.hold_signal == 0xF
+assert bytes(dm13) == b'\xff' * 8
 
-= DM13 instantiation with custom hold_signal
-dm13 = J1939Dm13(hold_signal=0xFE)
-assert dm13.hold_signal == 0xFE
+= DM13 actions and hold signal occupy their defined bit positions
+dm13 = J1939Dm13(current_data_link=1, j1939_network_1=0, hold_signal=1)
+assert bytes(dm13) == bytes.fromhex('7c ff ff 1f ff ff ff ff')
+decoded = J1939Dm13(bytes(dm13))
+assert (decoded.current_data_link, decoded.j1939_network_1, decoded.hold_signal) == (1, 0, 1)
 
-= DM13 with dummy payload data (8 bytes total)
-dm13 = J1939Dm13(hold_signal=0xFF, data=b'\xfe\xff\xff\xff\xff\xff\xff')
+= DM13 models all network actions and suspend fields
+dm13 = J1939Dm13(j1939_network_2=0, manufacturer_port=1, j1939_network_3=1, suspend_signal=2, suspend_duration=3)
 assert len(bytes(dm13)) == 8
+parsed = J1939Dm13(bytes(dm13))
+assert (parsed.j1939_network_2, parsed.manufacturer_port, parsed.j1939_network_3, parsed.suspend_signal, parsed.suspend_duration) == (0, 1, 1, 2, 3)
 
 = DM13 _hold_signal_enum is unused and removed
 assert not hasattr(J1939Dm13, "_hold_signal_enum")
@@ -202,9 +211,20 @@ assert dm14_erase.command_type == 0
 = DM14 address is stored in little-endian byte order
 dm14 = J1939Dm14(address=0x00001234)
 raw = bytes(dm14)
-# XLEIntField: byte1=0x34, byte2=0x12, byte3=0x00, byte4=0x00
-assert raw[1] == 0x34, "LE address byte1=0x{:02X}".format(raw[1])
-assert raw[2] == 0x12, "LE address byte2=0x{:02X}".format(raw[2])
+# Address occupies bytes 3-6 after the count and command.
+assert raw[2:6] == bytes.fromhex('34 12 00 00')
+
+= DM14 read request uses J1939-73 count, command, pointer, and key layout
+dm14 = J1939Dm14(length=1, command_type=1, address=0x12345678)
+assert bytes(dm14) == bytes.fromhex('01 03 78 56 34 12 ff ff')
+parsed = J1939Dm14(bytes(dm14))
+assert (parsed.length, parsed.command_type, parsed.address, parsed.key) == (1, 1, 0x12345678, 0xffff)
+
+= DM14 count high bits, pointer type, and all command values round trip
+for command in range(8):
+    packet = J1939Dm14(length=0x501, pointer_type=1, command_type=command, key=0x1234)
+    decoded = J1939Dm14(bytes(packet))
+    assert (decoded.length, decoded.pointer_type, decoded.command_type, decoded.key) == (0x501, 1, command, 0x1234)
 
 
 + Socket integration — DM routing via J1939 base class
@@ -317,9 +337,10 @@ assert bytes(dm1_raw[Raw]) == b"pad"
 
 = DM15 EDC parameter uses little endian wire order
 from scapy.contrib.automotive.j1939.j1939_dm import J1939Dm15
-edc_packet = J1939Dm15(edc_parameter=0x1234)
+edc_packet = J1939Dm15(edc_parameter=0x123456, seed=0x1234)
+assert bytes(edc_packet)[2:5] == b'\x56\x34\x12'
 assert bytes(edc_packet)[6:8] == b'\x34\x12'
-assert J1939Dm15(bytes(edc_packet)).edc_parameter == 0x1234
+assert J1939Dm15(bytes(edc_packet)).edc_parameter == 0x123456
 
 + J1939Dm15 — Creation, PGN and answers() tests
 
@@ -329,16 +350,22 @@ from scapy.contrib.automotive.j1939.j1939_dm import (
 )
 assert J1939Dm15.PGN == 0xD800
 assert len(J1939Dm15()) == 8
-dm15 = J1939Dm15(status=0, address=0x12345678, length=4)
-assert dm15.status == 0
-assert dm15.address == 0x12345678
+dm15 = J1939Dm15(status=4, edc_parameter=0x123456, length=4)
+assert dm15.status == 4
+assert dm15.edc_parameter == 0x123456
 assert dm15.length == 4
 
 = J1939Dm15 packing and unpacking
 raw_dm15 = bytes(dm15)
 parsed_dm15 = J1939Dm15(raw_dm15)
-assert parsed_dm15.address == 0x12345678
+assert parsed_dm15.edc_parameter == 0x123456
 assert parsed_dm15.length == 4
+
+= DM15 J1939-73 status and EDC fields use the defined bytes
+assert raw_dm15 == bytes.fromhex('04 19 56 34 12 ff ff ff')
+for status in (0, 1, 4, 5):
+    decoded = J1939Dm15(bytes(J1939Dm15(status=status, length=0x501, seed=0x1234)))
+    assert (decoded.status, decoded.length, decoded.seed) == (status, 0x501, 0x1234)
 
 = J1939Dm15 answers() correlation
 dm14 = J1939Dm14(address=0x12345678, length=4)
@@ -354,21 +381,17 @@ assert resp_dm15.answers(req_dm14) == 1
 resp_bad_sa = J1939(pgn=J1939_PGN_DM15, src=0x30, dst=0x10) / dm15
 assert resp_bad_sa.answers(req_dm14) == 0
 
-# Mismatched address
-dm14_bad_addr = J1939Dm14(address=0x87654321, length=4)
-assert dm15.answers(dm14_bad_addr) == 0
+# DM15 carries no address; the responder and destination identify the exchange.
+dm14_other_addr = J1939Dm14(address=0x87654321, length=8)
+assert dm15.answers(dm14_other_addr) == 1
 
-# Mismatched length
-dm14_bad_len = J1939Dm14(address=0x12345678, length=8)
-assert dm15.answers(dm14_bad_len) == 0
-
-# Dissected J1939 wire frame with PGN DM14 matching address/length
+# Dissected J1939 wire frame with PGN DM14
 req_raw_dm14 = J1939(bytes(dm14), pgn=J1939_PGN_DM14, src=0x10, dst=0x20)
 assert resp_dm15.answers(req_raw_dm14) == 1
 
-# Dissected J1939 wire frame with PGN DM14 but mismatched address
-req_raw_bad_addr = J1939(bytes(dm14_bad_addr), pgn=J1939_PGN_DM14, src=0x10, dst=0x20)
-assert resp_dm15.answers(req_raw_bad_addr) == 0
+# A DM15 has no request address or guaranteed matching count.
+req_raw_other_addr = J1939(bytes(dm14_other_addr), pgn=J1939_PGN_DM14, src=0x10, dst=0x20)
+assert resp_dm15.answers(req_raw_other_addr) == 1
 
 # Dissected J1939 wire frame with PGN DM14 but mismatched SA
 req_raw_bad_sa = J1939(bytes(dm14), pgn=J1939_PGN_DM14, src=0x30, dst=0x20)

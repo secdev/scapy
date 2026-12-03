@@ -63,6 +63,8 @@ if TYPE_CHECKING:
 
 from scapy.contrib.automotive.ecu import EcuResponse, EcuState
 from scapy.contrib.automotive.j1939.j1939_scanner import (
+    J1939_ACK_CTRL_ACCESS_DENIED,
+    J1939_ACK_CTRL_CANNOT_RESPOND,
     J1939_ACK_CTRL_NACK,
     J1939_DEFAULT_BITRATE,
     J1939_DEFAULT_BUSLOAD,
@@ -172,8 +174,8 @@ class J1939PgnScanResult:
     :param supported: ``True`` if the ECU replied with the requested PGN
     :param name: human-readable name for the PGN
     :param packet: the first matching CAN response (``None`` on timeout)
-    :param error: ``None`` when supported; ``"NACK"`` for negative ack;
-                  ``"Timeout"`` when no reply; ``"Aborted"`` if stopped early
+    :param error: ``None`` when supported; the acknowledgment reason for a
+                  negative reply; ``"Timeout"`` or ``"Aborted"`` otherwise
     """
 
     pgn: int
@@ -222,10 +224,18 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                         response.time != result.resp_ts):
                     response = response.copy()
                     response.time = result.resp_ts
-            negative = response is not None and self._is_negative_response(response)
+            negative_code = (
+                self._get_negative_response_code(response)
+                if response is not None else 0
+            )
+            negative = negative_code in (
+                J1939_ACK_CTRL_NACK,
+                J1939_ACK_CTRL_ACCESS_DENIED,
+                J1939_ACK_CTRL_CANNOT_RESPOND,
+            )
             error = None
             if negative:
-                error = "NACK"
+                error = self._get_negative_response_desc(negative_code)
             elif response is None:
                 error = "Aborted" if aborted else "Timeout"
             results[key] = J1939PgnScanResult(
@@ -247,7 +257,11 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
 
     def _is_negative_response(self, response):
         # type: (Packet) -> bool
-        return self._get_negative_response_code(response) == J1939_ACK_CTRL_NACK
+        return self._get_negative_response_code(response) in (
+            J1939_ACK_CTRL_NACK,
+            J1939_ACK_CTRL_ACCESS_DENIED,
+            J1939_ACK_CTRL_CANNOT_RESPOND,
+        )
 
     @staticmethod
     def _get_negative_response_code(resp):
@@ -263,14 +277,18 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
     @staticmethod
     def _get_negative_response_desc(nrc):
         # type: (int) -> str
-        if nrc == J1939_ACK_CTRL_NACK:
-            return "NACK"
-        return str(nrc)
+        return {
+            J1939_ACK_CTRL_NACK: "NACK",
+            J1939_ACK_CTRL_ACCESS_DENIED: "Access Denied",
+            J1939_ACK_CTRL_CANNOT_RESPOND: "Cannot Respond",
+        }.get(nrc, str(nrc))
 
     @staticmethod
     def _get_negative_response_label(response):
         # type: (Packet) -> str
-        return "NACK"
+        return J1939_PGN_Enumerator._get_negative_response_desc(
+            J1939_PGN_Enumerator._get_negative_response_code(response)
+        )
 
     def _get_initial_requests(self, **kwargs):
         # type: (Any) -> Iterable[Packet]
@@ -378,8 +396,11 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
                         return
 
                     ack = j_pkt.getlayer(J1939Ack)
-                    if (ack is not None and ack.ctrl == J1939_ACK_CTRL_NACK and
-                            ack.pgn == pgn):
+                    if (ack is not None and ack.ctrl in (
+                            J1939_ACK_CTRL_NACK,
+                            J1939_ACK_CTRL_ACCESS_DENIED,
+                            J1939_ACK_CTRL_CANNOT_RESPOND,
+                    ) and ack.pgn == pgn):
                         response = frame
 
                 log_j1939.debug(
@@ -435,6 +456,13 @@ class J1939_PGN_Enumerator(ServiceEnumerator):
         finally:
             if reconnect_sock is not None:
                 reconnect_sock.close()
+
+        if stop_event is not None and stop_event.is_set():
+            for key, request in zip(pgns, requests):
+                if key not in self._pgn_result_index:
+                    self._pgn_result_index[key] = (
+                        request[J1939Request].req_pgn, None, True
+                    )
 
         self._state_completed[state] = True
 

@@ -2746,6 +2746,35 @@ True
 
 + Review regressions
 
+= Native scan sockets bind each probe to its requested source address
+from unittest.mock import patch
+from scapy.contrib.j1939 import NativeJ1939Socket
+from scapy.contrib.automotive.j1939.j1939_scanner import j1939_scan_unicast
+bound_sources = []
+closed_sources = []
+def fake_native_init(self, channel=None, src_name=0, src_addr=0xFE, pgn=0x40000, basecls=J1939, **kwargs):
+    self.channel, self.src_name, self.src_addr = channel, src_name, src_addr
+    self.pgn, self.basecls, self.closed = pgn, basecls, False
+
+def fake_native_sr1(self, packet, **kwargs):
+    bound_sources.append(self.src_addr)
+    assert packet.src == self.src_addr
+    return None
+
+def fake_native_close(self):
+    if not self.closed:
+        closed_sources.append(self.src_addr)
+    self.closed = True
+
+with patch.object(NativeJ1939Socket, '__init__', fake_native_init), patch.object(NativeJ1939Socket, 'sr1', fake_native_sr1), patch.object(NativeJ1939Socket, 'close', fake_native_close):
+    native = NativeJ1939Socket('vcan0', src_addr=0xF1)
+    j1939_scan_unicast(native, scan_range=[0x20], src_addrs=[0xF1, 0xF2], sniff_time=0)
+    assert native.src_addr == 0xF1 and not native.closed
+
+assert bound_sources == [0xF1, 0xF2]
+assert closed_sources == [0xF2], closed_sources
+True
+
 = RTS scan receives a CTS addressed to the probe source address
 import threading
 from scapy.contrib.automotive.j1939.j1939_scanner import j1939_scan_rts_probe

@@ -1766,7 +1766,8 @@ class J1939TPImplementation:
 
         # ── TP.DT (PF = 0xEB) ────────────────────────────────────────────────
         if pf == (J1939_PGN_TP_DT >> 8):  # 0xEB
-            if ps != self.src_addr and ps != socket.J1939_NO_ADDR:
+            if (not self.promisc and ps != self.src_addr and
+                    ps != socket.J1939_NO_ADDR):
                 return
             self._on_tp_dt(j)
             return
@@ -1819,14 +1820,15 @@ class J1939TPImplementation:
         elif ctrl == J1939_TP_CTRL_RTS:
 
             # RTS is directed; broadcast RTS must not start a session or CTS.
-            if j.dst != self.src_addr:
+            if j.dst == socket.J1939_NO_ADDR or (
+                    j.dst != self.src_addr and not self.promisc):
                 return
             if len(data) < 8:
                 return
             rts = J1939_TP_CM_RTS(data)
             if self.pgn_filter != socket.J1939_NO_PGN and rts.pgn != self.pgn_filter:
                 return
-            self._rx_start(sa=sa, pgn=rts.pgn, dst=self.src_addr,
+            self._rx_start(sa=sa, pgn=rts.pgn, dst=j.dst,
                            total=rts.total_size, npkts=rts.num_packets,
                            max_packets=rts.max_packets, is_bam=False, ts=ts,
                            priority=j.priority)
@@ -1923,7 +1925,8 @@ class J1939TPImplementation:
         if seq >= session.npkts:
             # All packets received – finalise the message.
             payload = bytes(session.buf[:session.total])
-            if not session.is_bam and not self.listen_only:
+            if (not session.is_bam and not self.listen_only and
+                    session.dst == self.src_addr):
                 self._can_send_tp_cm(
                     dst_sa=sa,
                     data=bytes(J1939_TP_CM_ACK(
@@ -1958,7 +1961,7 @@ class J1939TPImplementation:
                 not 1 <= total <= _J1939_TP_MAX_DATA or \
                 npkts != (total + _J1939_TP_DT_DATA - 1) // _J1939_TP_DT_DATA:
             self._rx_refuse(
-                sa, pgn, is_bam, _J1939_ABORT_OTHER,
+                sa, pgn, dst, is_bam, _J1939_ABORT_OTHER,
                 "total_size=%d and num_packets=%d disagree" % (total, npkts))
             return
 
@@ -1969,7 +1972,7 @@ class J1939TPImplementation:
                 # a request for a second PGN is refused and the transfer
                 # already running is kept.
                 self._rx_refuse(
-                    sa, pgn, is_bam, _J1939_ABORT_IN_SESSION,
+                    sa, pgn, dst, is_bam, _J1939_ABORT_IN_SESSION,
                     "already in a session for PGN 0x%05X" % old.pgn)
                 return
             log_j1939.debug(
@@ -1977,7 +1980,7 @@ class J1939TPImplementation:
             self._rx_forget(old)
         elif len(self.rx_sessions) >= _J1939_MAX_RX_SESSIONS:
             self._rx_refuse(
-                sa, pgn, is_bam, _J1939_ABORT_RESOURCES,
+                sa, pgn, dst, is_bam, _J1939_ABORT_RESOURCES,
                 "%d sessions already open" % len(self.rx_sessions))
             return
 
@@ -1991,14 +1994,14 @@ class J1939TPImplementation:
             self._rx_send_cts(session)
         self._rx_arm_timer(session, _J1939_TP_T1)
 
-    def _rx_refuse(self, sa, pgn, is_bam, reason, why):
-        # type: (int, int, bool, int, str) -> None
+    def _rx_refuse(self, sa, pgn, dst, is_bam, reason, why):
+        # type: (int, int, int, bool, int, str) -> None
         """Turn down a reception, telling the peer when the protocol allows.
 
         A broadcast has nobody to answer, so a BAM is only dropped.
         """
         log_j1939.warning("J1939 TP: refusing SA=0x%02X: %s", sa, why)
-        if not is_bam and not self.listen_only:
+        if not is_bam and not self.listen_only and dst == self.src_addr:
             self._send_abort(sa, reason, pgn)
 
     def _rx_send_cts(self, session):
@@ -2009,7 +2012,7 @@ class J1939TPImplementation:
         if count <= 0:
             return
         session.block_end = session.seq + count - 1
-        if self.listen_only:
+        if self.listen_only or session.dst != self.src_addr:
             # Passive monitoring: say nothing, but still accept whatever the
             # sender chooses to send.
             session.block_end = session.npkts
@@ -2050,7 +2053,8 @@ class J1939TPImplementation:
     def _rx_abort(self, session, reason):
         # type: (_J1939_RXSession, int) -> None
         """Drop a reception, telling the peer why when the protocol allows."""
-        if not session.is_bam and not self.listen_only:
+        if (not session.is_bam and not self.listen_only and
+                session.dst == self.src_addr):
             self._send_abort(session.sa, reason, session.pgn)
         self._rx_drop(session, "(abort reason %d)" % reason)
 

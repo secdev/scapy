@@ -4239,6 +4239,30 @@ for _pi, (_pp_got, _pp_exp) in enumerate(zip(_pp_soft_rx_results, _pp_native_msg
 ############
 + Review regressions
 
+= Promiscuous TP receive reassembles third-party RTS and DT without replying
+from scapy.contrib.j1939 import J1939, J1939TPImplementation, J1939_TP_CM_RTS, J1939_TP_DT
+from scapy.layers.can import CAN
+from test.testsocket import TestSocket, cleanup_testsockets
+for passive in (True, False):
+    raw_socket = TestSocket(CAN)
+    impl = J1939TPImplementation(raw_socket, src_addr=0xF9, promisc=True, listen_only=passive)
+    sent_controls = []
+    impl._can_send_tp_cm = lambda **kwargs: sent_controls.append(kwargs)
+    frames = [
+        J1939(pgn=J1939_PGN_TP_CM, src=0x10, dst=0x20) / J1939_TP_CM_RTS(total_size=10, num_packets=2, max_packets=2, pgn=0xFECA),
+        J1939(pgn=J1939_PGN_TP_DT, src=0x10, dst=0x20) / J1939_TP_DT(seq_num=1, data=b'ABCDEFG'),
+        J1939(pgn=J1939_PGN_TP_DT, src=0x10, dst=0x20) / J1939_TP_DT(seq_num=2, data=b'HIJ\xff\xff\xff\xff'),
+    ]
+    for frame in frames:
+        impl.on_can_recv(frame.to_can())
+    assert len(impl.rx_queue._ObjectPipe__queue) == 1
+    message, _ = impl.rx_queue.recv()
+    assert (message.src, message.dst, message.pgn, bytes(message)) == (0x10, 0x20, 0xFECA, b'ABCDEFGHIJ')
+    assert sent_controls == []
+    impl.close(timeout=0)
+
+cleanup_testsockets()
+
 = Raw CAN socket selects soft J1939 when native mode is enabled
 from unittest.mock import patch
 from scapy.config import conf

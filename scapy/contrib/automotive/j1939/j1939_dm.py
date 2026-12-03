@@ -18,10 +18,7 @@ Messages:
 - ``J1939Dm13``  -- Stop/Start Broadcast, PGN 0xDF00 (57088)
 - ``J1939Dm14``  -- Memory Access Request, PGN 0xD900 (55552)
 
-All J1939 payload bytes are in little-endian (LE) byte order.  The
-``J1939Dtc`` class uses Scapy's little-endian ``BitField`` support
-(``tot_size=-4`` / ``end_tot_size=-4``) to parse and build the LE wire format
-transparently.
+Multi-byte J1939 payload values use little-endian (LE) byte order.
 
 Usage example::
 
@@ -42,11 +39,11 @@ from scapy.fields import (
     BitEnumField,
     BitField,
     ByteField,
+    LEShortField,
     PacketListField,
-    StrFixedLenField,
+    XLE3BytesField,
     XLEIntField,
     XLEShortField,
-    XShortField,
 )
 from scapy.packet import Packet, bind_layers
 
@@ -80,42 +77,33 @@ _J1939_DM14_COMMAND = {
     0: "erase",
     1: "read",
     2: "write",
-    3: "reserved",
+    3: "status_request",
+    4: "operation_completed",
+    5: "operation_failed",
+    6: "boot_load",
+    7: "edcp_generation",
 }
 
 # DM14 pointer type encoding
 _J1939_DM14_POINTER_TYPE = {
-    0: "direct",
-    1: "indirect",
-    2: "copy",
-    3: "reserved",
+    0: "join_with_extension",
+    1: "extension_is_command",
 }
 
 # DM15 status encoding
 _J1939_DM15_STATUS = {
     0: "proceed",
     1: "busy",
-    2: "complete",
-    3: "operation_failed",
+    4: "complete",
+    5: "operation_failed",
 }
 
 
 class J1939Dtc(Packet):
-    """J1939-73 Diagnostic Trouble Code (4 bytes, little-endian).
+    """J1939-73 Diagnostic Trouble Code (4 bytes).
 
-    A DTC is a 32-bit little-endian integer with the following bit layout:
-
-    - bits 18-0:  SPN (Suspect Parameter Number, 19 bits)
-    - bits 23-19: FMI (Failure Mode Indicator, 5 bits)
-    - bit  24:    CM  (SPN Conversion Method, 1 bit)
-    - bits 31-25: OC  (Occurrence Count, 7 bits)
-
-    Wire bytes (LSB first)::
-
-        byte 0: SPN[7:0]
-        byte 1: SPN[15:8]
-        byte 2: FMI[4:0] | SPN[18:16]   (bits 7-3 = FMI, bits 2-0 = SPN MSBs)
-        byte 3: OC[6:0]  | CM             (bits 7-1 = OC,  bit 0  = CM)
+    Bytes 1-2 contain the low 16 SPN bits. Byte 3 contains the high three
+    SPN bits followed by the five-bit FMI. Byte 4 contains CM followed by OC.
 
     :param SPN: Suspect Parameter Number (0-524287)
     :param FMI: Failure Mode Indicator (0-31)
@@ -126,11 +114,34 @@ class J1939Dtc(Packet):
     name = "J1939Dtc"
 
     fields_desc = [
-        BitField("OC", 0, 7, tot_size=-4),  # bits 31-25 (MSB side)
-        BitField("CM", 0, 1),  # bit  24
-        BitField("FMI", 0, 5),  # bits 23-19
-        BitField("SPN", 0, 19, end_tot_size=-4),  # bits 18-0  (LSB side)
+        LEShortField("spn_low", 0),
+        BitField("spn_high", 0, 3),
+        BitField("FMI", 0, 5),
+        BitField("CM", 0, 1),
+        BitField("OC", 0, 7),
     ]
+
+    def __init__(self, *args, **kwargs):
+        spn = kwargs.pop("SPN", None)
+        if spn is not None:
+            if not 0 <= spn <= 0x7FFFF:
+                raise ValueError("SPN must fit in 19 bits")
+            kwargs["spn_low"] = spn & 0xFFFF
+            kwargs["spn_high"] = spn >> 16
+        super().__init__(*args, **kwargs)
+
+    @property
+    def SPN(self):
+        # type: () -> int
+        return self.spn_low | (self.spn_high << 16)
+
+    @SPN.setter
+    def SPN(self, value):
+        # type: (int) -> None
+        if not 0 <= value <= 0x7FFFF:
+            raise ValueError("SPN must fit in 19 bits")
+        self.spn_low = value & 0xFFFF
+        self.spn_high = value >> 16
 
     def extract_padding(self, s):
         # type: (bytes) -> Tuple[bytes, bytes]
@@ -192,12 +203,8 @@ class J1939Dm1(Packet):
 class J1939Dm13(Packet):
     """DM13 Stop/Start Broadcast Command (PGN 0xDF00 = 57088).
 
-    Broadcast to all ECUs on the bus to start or stop periodic diagnostic
-    broadcast.  The ``hold_signal`` byte uses the J1939-73 convention:
-    ``0xFE`` = start broadcasting, ``0xFF`` = stop broadcasting.
-
-    :param hold_signal: broadcast control (0xFE=start, 0xFF=stop)
-    :param data: remaining 7 bytes (optional override; default all 0xFF)
+    Each data link has a two-bit action (0=stop, 1=start, 3=no action).
+    The hold and suspend signals occupy the two nibbles of byte 4.
     """
 
     name = "J1939Dm13"
@@ -207,12 +214,50 @@ class J1939Dm13(Packet):
     MIN_LEN = 8
 
     fields_desc = [
-        ByteField("hold_signal", 0xFF),
-        StrFixedLenField("data", b"\xff" * 7, 7),
+        BitField("current_data_link", 3, 2),
+        BitField("j1587", 3, 2),
+        BitField("j1922", 3, 2),
+        BitField("j1939_network_1", 3, 2),
+        BitField("j1939_network_2", 3, 2),
+        BitField("iso9141", 3, 2),
+        BitField("j1850", 3, 2),
+        BitField("manufacturer_port", 3, 2),
+        BitField("j1939_network_3", 3, 2),
+        BitField("reserved_networks", 0x3F, 6),
+        BitField("hold_signal", 0xF, 4),
+        BitField("suspend_signal", 0xF, 4),
+        XLEShortField("suspend_duration", 0xFFFF),
+        XLEShortField("reserved", 0xFFFF),
     ]
 
 
-class J1939Dm14(Packet):
+class J1939MemoryLengthMixin:
+    """Expose the 11-bit count shared by DM14 and DM15 as ``length``."""
+
+    def __init__(self, *args, **kwargs):
+        length = kwargs.pop("length", None)
+        if length is not None:
+            if not 0 <= length <= 0x7FF:
+                raise ValueError("length must fit in 11 bits")
+            kwargs["length_low"] = length & 0xFF
+            kwargs["length_high"] = length >> 8
+        super().__init__(*args, **kwargs)
+
+    @property
+    def length(self):
+        # type: () -> int
+        return self.length_low | (self.length_high << 8)
+
+    @length.setter
+    def length(self, value):
+        # type: (int) -> None
+        if not 0 <= value <= 0x7FF:
+            raise ValueError("length must fit in 11 bits")
+        self.length_low = value & 0xFF
+        self.length_high = value >> 8
+
+
+class J1939Dm14(J1939MemoryLengthMixin, Packet):
     """DM14 Memory Access Request (PGN 0xD900 = 55552).
 
     Peer-to-peer request to read, write, or erase ECU memory.  DM14 must
@@ -221,17 +266,15 @@ class J1939Dm14(Packet):
 
     Wire format (8 bytes):
 
-    - Byte 0: bits 7-6 = reserved (1), bits 5-4 = command, bits 3-2 =
-      pointer type, bits 1-0 = access level
-    - Bytes 1-4: memory address (32-bit LE)
-    - Byte 5:    data length (number of bytes to read/write)
-    - Bytes 6-7: reserved (0xFFFF)
+    - Bytes 1-2: 11-bit count, pointer type and three-bit command
+    - Bytes 3-6: 32-bit memory pointer (24-bit pointer plus extension)
+    - Bytes 7-8: 16-bit security key
 
     :param command_type: memory operation (0=erase, 1=read, 2=write)
-    :param pointer_type: addressing mode (0=direct, 1=indirect, 2=copy)
-    :param access_level: security access level (0-3)
-    :param address:      32-bit LE memory address
-    :param length:       number of bytes to access
+    :param pointer_type: 0=join pointer with extension, 1=extension is command
+    :param address: 32-bit LE memory pointer and extension
+    :param length: number of bytes to access (0-2047)
+    :param key: 16-bit security key
     """
 
     name = "J1939Dm14"
@@ -241,39 +284,33 @@ class J1939Dm14(Packet):
     MIN_LEN = 8
 
     fields_desc = [
-        # Byte 0: control fields
-        BitField("reserved", 0b11, 2),
-        BitEnumField("command_type", 1, 2, _J1939_DM14_COMMAND),
-        BitEnumField("pointer_type", 0, 2, _J1939_DM14_POINTER_TYPE),
-        BitField("access_level", 0, 2),
-        # Bytes 1-4: memory address (little-endian)
+        ByteField("length_low", 0),
+        BitField("length_high", 0, 3),
+        BitEnumField("pointer_type", 0, 1, _J1939_DM14_POINTER_TYPE),
+        BitEnumField("command_type", 1, 3, _J1939_DM14_COMMAND),
+        BitField("reserved_low", 1, 1),
         XLEIntField("address", 0),
-        # Byte 5: data length
-        ByteField("length", 0),
-        # Bytes 6-7: reserved
-        XShortField("reserved2", 0xFFFF),
+        XLEShortField("key", 0xFFFF),
     ]
 
 
-class J1939Dm15(Packet):
+class J1939Dm15(J1939MemoryLengthMixin, Packet):
     """DM15 Memory Access Response (PGN 0xD800 = 55296).
 
     Sent in response to a :class:`J1939Dm14` request.
 
     Wire format (8 bytes):
 
-    - Byte 0: bits 7-6 = reserved (1), bits 5-4 = status, bits 3-2 =
-      pointer type, bits 1-0 = access level
-    - Bytes 1-4: memory address (32-bit LE)
-    - Byte 5:    data length (number of bytes)
-    - Bytes 6-7: EDC parameter / seed (16-bit)
+    - Bytes 1-2: 11-bit count and three-bit status
+    - Bytes 3-5: 24-bit EDC parameter or error value
+    - Byte 6: EDC parameter extension
+    - Bytes 7-8: 16-bit seed
 
-    :param status:       response status (0=proceed, 1=busy, 2=complete, 3=failed)
-    :param pointer_type: addressing mode (0=direct, 1=indirect, 2=copy)
-    :param access_level: security access level (0-3)
-    :param address:      32-bit LE memory address
-    :param length:       number of bytes
-    :param edc_parameter: EDC or security seed (0xFFFF if unused)
+    :param status: response status (0=proceed, 1=busy, 4=complete, 5=failed)
+    :param length: number of bytes allowed (0-2047)
+    :param edc_parameter: 24-bit EDC parameter or error value
+    :param edc_extension: EDC parameter extension
+    :param seed: 16-bit seed (0xFFFF if unused)
     """
 
     name = "J1939Dm15"
@@ -283,17 +320,14 @@ class J1939Dm15(Packet):
     MIN_LEN = 8
 
     fields_desc = [
-        # Byte 0: control fields
-        BitField("reserved", 0b11, 2),
-        BitEnumField("status", 0, 2, _J1939_DM15_STATUS),
-        BitEnumField("pointer_type", 0, 2, _J1939_DM14_POINTER_TYPE),
-        BitField("access_level", 0, 2),
-        # Bytes 1-4: memory address (little-endian)
-        XLEIntField("address", 0),
-        # Byte 5: data length
-        ByteField("length", 0),
-        # Bytes 6-7: EDC parameter / seed
-        XLEShortField("edc_parameter", 0xFFFF),
+        ByteField("length_low", 0),
+        BitField("length_high", 0, 3),
+        BitField("reserved_pointer", 1, 1),
+        BitEnumField("status", 0, 3, _J1939_DM15_STATUS),
+        BitField("reserved_low", 1, 1),
+        XLE3BytesField("edc_parameter", 0),
+        ByteField("edc_extension", 0xFF),
+        XLEShortField("seed", 0xFFFF),
     ]
 
     def answers(self, other):
@@ -302,10 +336,7 @@ class J1939Dm15(Packet):
             return 0
         other_dm14 = other.getlayer(J1939Dm14)
         if other_dm14 is not None:
-            return int(
-                self.address == other_dm14.address
-                and self.length == other_dm14.length
-            )
+            return 1
         other_j = other if isinstance(other, J1939) else other.getlayer(J1939)
         if other_j is not None and other_j.pgn == J1939_PGN_DM14:
             return 1

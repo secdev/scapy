@@ -372,7 +372,9 @@ def j1939_get_sock(
 
     If *sock* is closed or not working and *reconnect_handler* is provided,
     obtains a fresh socket from *reconnect_handler* and closes it on exit.
-    If *sock* is already a J1939Socket, yields it without closing *sock*.
+    If *sock* is a native J1939 socket bound to another source address,
+    opens a temporary socket bound to *src_addr* for this probe.
+    Other existing J1939 sockets are yielded without closing *sock*.
     Otherwise wraps *sock* in a J1939Socket and closes the wrapper on exit
     (preserving the underlying CAN socket).
     """
@@ -391,7 +393,22 @@ def j1939_get_sock(
     else:
         raw = inner_sock
 
-    if isinstance(raw, (J1939SoftSocket, NativeJ1939Socket)):
+    if isinstance(raw, NativeJ1939Socket) and raw.src_addr != src_addr:
+        scoped_sock = NativeJ1939Socket(
+            channel=raw.channel,
+            src_name=raw.src_name,
+            src_addr=src_addr,
+            pgn=raw.pgn,
+            promisc=promisc,
+            basecls=raw.basecls,
+        )
+        try:
+            yield scoped_sock
+        finally:
+            scoped_sock.close()
+            if close_raw:
+                raw.close()
+    elif isinstance(raw, (J1939SoftSocket, NativeJ1939Socket)):
         previous_tp_cm = None
         if isinstance(raw, J1939SoftSocket) and include_tp_cm:
             previous_tp_cm = raw.impl.include_tp_cm
@@ -514,7 +531,7 @@ def _j1939_scan_broadcast_loop(
 
     with (
         j1939_get_sock(sock, include_tp_cm=include_tp_cm)
-        if reconnect_handler is None
+        if reconnect_handler is None and not isinstance(sock, NativeJ1939Socket)
         else contextlib.nullcontext(sock)
     ) as base_j_sock:
         for _sa in src_addrs:
@@ -591,7 +608,7 @@ def _j1939_scan_sweep_loop(
 
     with (
         j1939_get_sock(sock, include_tp_cm=include_tp_cm)
-        if reconnect_handler is None
+        if reconnect_handler is None and not isinstance(sock, NativeJ1939Socket)
         else contextlib.nullcontext(sock)
     ) as base_j_sock:
         for da in scan_range:
@@ -605,6 +622,10 @@ def _j1939_scan_sweep_loop(
             with j1939_get_sock(
                 base_j_sock, reconnect_handler=reconnect_handler,
                 target_sa=_da, include_tp_cm=include_tp_cm,
+                src_addr=(
+                    base_j_sock.src_addr
+                    if isinstance(base_j_sock, NativeJ1939Socket) else 0xF9
+                ),
             ) as j_sock:
                 original_src = (
                     j_sock.src_addr if isinstance(j_sock, J1939SoftSocket) else None
@@ -615,18 +636,24 @@ def _j1939_scan_sweep_loop(
                     if original_src is not None:
                         j_sock.src_addr = _sa
                         j_sock.impl.src_addr = _sa
-                    probe_start = time.monotonic()
-                    try:
-                        resps = probe_step(j_sock, _da, _sa)
-                    finally:
-                        if original_src is not None:
-                            j_sock.src_addr = original_src
-                            j_sock.impl.src_addr = original_src
+                    with (
+                        j1939_get_sock(
+                            j_sock, src_addr=_sa, include_tp_cm=include_tp_cm
+                        ) if isinstance(j_sock, NativeJ1939Socket)
+                        else contextlib.nullcontext(j_sock)
+                    ) as probe_sock:
+                        probe_start = time.monotonic()
+                        try:
+                            resps = probe_step(probe_sock, _da, _sa)
+                        finally:
+                            if original_src is not None:
+                                j_sock.src_addr = original_src
+                                j_sock.impl.src_addr = original_src
                     if resps:
                         resp_list = resps if isinstance(resps, list) else [resps]
                         for pkt in resp_list:
                             j1939_check_rx_filter_warning(
-                                pkt, _da, [base_j_sock, j_sock]
+                                pkt, _da, [base_j_sock, probe_sock]
                             )
                         if _da not in found:
                             found[_da] = []

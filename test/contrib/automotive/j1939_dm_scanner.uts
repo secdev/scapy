@@ -179,6 +179,17 @@ assert res.error == "NACK"
 assert res.packet is not None
 cleanup_testsockets()
 
+= dm_pgn_probe: access-denied and cannot-respond acknowledgments are explicit errors
+from scapy.contrib.j1939 import J1939, J1939Ack, J1939_PGN_ACK
+for control, label in ((2, "Access Denied"), (3, "Cannot Respond")):
+    sock = TestSocket(CAN)
+    reply = J1939(pgn=J1939_PGN_ACK, src=0x20, dst=0xF9) / J1939Ack(ctrl=control, pgn=0xFECA)
+    sock.ins.send(bytes(reply.to_can()))
+    result = j1939_scan_pgns(sock, target_da=0x20, pgns=[0xFECA], sniff_time=0.1)[0xFECA]
+    assert result.error == label and result.packet is not None
+    assert result.supported is False
+    cleanup_testsockets()
+
 = dm_pgn_probe: ignores NACK for a different PGN
 sock = TestSocket(CAN)
 nack_can_id = j1939_to_can_id(6, 0, 0, J1939_PF_ACK, 0xF9, 0x20)
@@ -1572,7 +1583,8 @@ enum = J1939_PGN_Enumerator()
 ack_pkt = J1939Ack(ctrl=J1939_ACK_CTRL_NACK, pgn=0xFECA)
 assert enum._get_negative_response_code(ack_pkt) == J1939_ACK_CTRL_NACK
 assert enum._get_negative_response_desc(J1939_ACK_CTRL_NACK) == "NACK"
-assert enum._get_negative_response_desc(0x02) == "2"
+assert enum._get_negative_response_desc(0x02) == "Access Denied"
+assert enum._get_negative_response_desc(0x03) == "Cannot Respond"
 assert enum._get_negative_response_label(ack_pkt) == "NACK"
 
 reqs_dict = list(enum._get_initial_requests(pgns={"DM1": 0xFECA}, target_da=0x20, src_addr=0xF9))
@@ -1603,6 +1615,25 @@ evt.set()
 res_aborted = j1939_scan_pgns(sock, target_da=0x20, pgns=[0xFECA, 0xFECB], stop_event=evt)
 assert res_aborted[0xFECA].error == "Aborted"
 assert res_aborted[0xFECB].error == "Aborted"
+cleanup_testsockets()
+
+= J1939_PGN_Enumerator marks unprobed PGNs aborted after a mid-scan stop
+from scapy.contrib.automotive.ecu import EcuState
+from scapy.contrib.automotive.j1939.j1939_dm_scanner import J1939_PGN_Enumerator
+class StopDuringFirstSniff(TestSocket):
+    def sniff(self, **kwargs):
+        kwargs['started_callback']()
+        event.set()
+        return []
+
+event = Event()
+with StopDuringFirstSniff(CAN) as sock:
+    enumerator = J1939_PGN_Enumerator()
+    enumerator.execute(sock, EcuState(), pgns=[0xFECA, 0xFECB, 0xFECC], stop_event=event, sniff_time=0)
+    results = enumerator.pgn_results
+    assert list(results) == [0xFECA, 0xFECB, 0xFECC]
+    assert all(result.error == 'Aborted' for result in results.values())
+
 cleanup_testsockets()
 
 = J1939_PGN_Enumerator multi-probe with reconnect_handler
