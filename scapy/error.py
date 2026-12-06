@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: 63e50b7141bc9e4b954392222843f2934999b730)
 # SPDX-License-Identifier: GPL-2.0-only
 # This file is part of Scapy
 # See https://scapy.net/ for more information
