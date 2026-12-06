@@ -16,6 +16,161 @@
 #assert  _ == ("ABCD",0x12345678) 
 
 
+= Emph copies preserve the wrapper and its field
+~ core field
+
+class TEST_EMPH(Emph):
+    __slots__ = ["label"]
+
+original_emph = TEST_EMPH(ByteField("value", 1))
+original_emph.label = "example"
+copied_emph = original_emph.copy()
+assert type(copied_emph) is TEST_EMPH
+assert copied_emph is not original_emph
+assert copied_emph.label == "example"
+assert type(copied_emph.fld) is ByteField
+assert copied_emph.fld is not original_emph.fld
+
+class TEST_EMPH_PARENT(Packet):
+    fields_desc = [Emph(ByteField("value", 1))]
+
+class TEST_EMPH_CHILD(Packet):
+    fields_desc = [TEST_EMPH_PARENT]
+    value = 9
+
+assert type(TEST_EMPH_CHILD.fields_desc[0]) is Emph
+assert TEST_EMPH_CHILD.fields_desc[0].fld is not TEST_EMPH_PARENT.fields_desc[0].fld
+assert bytes(TEST_EMPH_CHILD()) == b"\x09"
+assert bytes(TEST_EMPH_PARENT()) == b"\x01"
+
+= A default override preserves four nested field wrappers
+~ core field fieldcopy
+
+class TEST_NESTED_PARENT(Packet):
+    fields_desc = [
+        ByteField("selector", 0),
+        ConditionalField(
+            Emph(ConditionalField(Emph(ByteField("value", 1)),
+                                  lambda pkt: bool(pkt.selector & 2))),
+            lambda pkt: bool(pkt.selector & 1),
+        ),
+    ]
+
+class TEST_NESTED_CHILD(TEST_NESTED_PARENT):
+    value = 9
+
+original, cloned = (cls.fields_desc[1] for cls in (TEST_NESTED_PARENT, TEST_NESTED_CHILD))
+for wrapper in (ConditionalField, Emph, ConditionalField, Emph):
+    assert type(original) is type(cloned) is wrapper
+    assert original is not cloned
+    if wrapper is ConditionalField:
+        assert cloned.cond is original.cond
+    original, cloned = original.fld, cloned.fld
+
+assert type(original) is type(cloned) is ByteField
+assert original is not cloned
+assert (original.default, cloned.default) == (1, 9)
+assert bytes(TEST_NESTED_PARENT(selector=3)) == b"\x03\x01"
+assert bytes(TEST_NESTED_CHILD(selector=3)) == b"\x03\x09"
+assert bytes(TEST_NESTED_CHILD(selector=1)) == b"\x01"
+assert bytes(TEST_NESTED_CHILD(selector=2)) == b"\x02"
+
+= Overriding a default preserves the inherited field's condition
+~ core field
+
+class TEST_COND_PARENT(Packet):
+    fields_desc = [
+        ByteField("selector", 0),
+        ConditionalField(ByteField("value", 1), lambda pkt: pkt.selector == 1),
+    ]
+
+class TEST_COND_CHILD(TEST_COND_PARENT):
+    value = 9
+
+class TEST_COND_INHERITED(TEST_COND_PARENT):
+    pass
+
+for packet_type in (TEST_COND_PARENT, TEST_COND_INHERITED):
+    absent = bytes(packet_type())
+    present = bytes(packet_type(selector=1))
+    assert (absent, len(absent)) == (b"\x00", 1)
+    assert (present, len(present)) == (b"\x01\x01", 2)
+
+present = bytes(TEST_COND_CHILD(selector=1))
+assert (present, len(present)) == (b"\x01\x09", 2)
+actual = bytes(TEST_COND_CHILD())
+assert (actual, len(actual)) == (b"\x00", 1), (
+    f"expected 00 (1 byte), got {actual.hex()} ({len(actual)} bytes)"
+)
+
+parent_field = TEST_COND_PARENT.fields_desc[1]
+child_field = TEST_COND_CHILD.fields_desc[1]
+assert type(child_field) is ConditionalField
+assert child_field.cond is parent_field.cond
+assert child_field.fld is not parent_field.fld
+assert (parent_field.default, child_field.default) == (1, 9)
+assert TEST_COND_CHILD(b"\x00").value is None
+assert TEST_COND_CHILD(b"\x01\x07").value == 7
+
+= A field wrapper respects custom defaults and read-only descriptors
+~ core field
+
+class TEST_LOCAL_DEFAULT(Emph):
+    def __init__(self, fld):
+        super().__init__(fld)
+        self.default = 3
+
+class TEST_READONLY_DEFAULT(ConditionalField):
+    __slots__ = []
+    @property
+    def default(self):
+        return 5
+
+custom = TEST_LOCAL_DEFAULT(ByteField("value", 1))
+custom_clone = custom.copy()
+custom_clone.default = 9
+assert (custom.default, custom_clone.default) == (3, 9)
+assert custom.fld.default == custom_clone.fld.default == 1
+
+read_only = TEST_READONLY_DEFAULT(ByteField("value", 1), lambda pkt: True).copy()
+assert read_only.default == 5
+try:
+    read_only.default = 9
+except AttributeError:
+    assert read_only.fld.default == 1
+else:
+    raise AssertionError("a read-only default was overwritten")
+
+= A copied wrapper preserves the descriptor's original exception
+~ core field fieldcopy
+
+class TEST_DEFAULT_REJECTION(AttributeError):
+    pass
+
+rejection = TEST_DEFAULT_REJECTION("the descriptor rejected this default")
+
+class TEST_REJECTING_DEFAULT(Emph):
+    __slots__ = []
+    @property
+    def default(self):
+        return self.fld.default
+    @default.setter
+    def default(self, value):
+        raise rejection
+
+rejecting = TEST_REJECTING_DEFAULT(ByteField("value", 4))
+rejecting_copy = rejecting.copy()
+for wrapper in (rejecting, rejecting_copy):
+    try:
+        wrapper.default = 9
+    except TEST_DEFAULT_REJECTION as exc:
+        assert exc is rejection
+    else:
+        raise AssertionError("the descriptor's exception was swallowed")
+
+assert rejecting_copy.fld is not rejecting.fld
+assert rejecting_copy.default == rejecting.default == 4
+
 = ConditionnalField class
 ~ core field
 
@@ -1706,6 +1861,126 @@ with warnings.catch_warnings(record=True) as w:
 
 ########
 ########
+= Inheriting a variant field preserves both field layouts
+~ core field
+
+class TEST_VARIANT_PARENT(Packet):
+    fields_desc = [
+        ByteField("selector", 0),
+        MultipleTypeField(
+            [(ShortField("value", 0x1234), lambda pkt: pkt.selector == 1, "wide")],
+            ByteField("value", 2),
+        ),
+    ]
+
+class TEST_VARIANT_CHILD(TEST_VARIANT_PARENT):
+    selector = 1
+
+assert bytes(TEST_VARIANT_PARENT()) == b"\x00\x02"
+assert bytes(TEST_VARIANT_CHILD()) == b"\x01\x12\x34"
+assert TEST_VARIANT_CHILD(b"\x01\x12\x34").value == 0x1234
+variant_field = TEST_VARIANT_CHILD.fields_desc[1]
+assert type(variant_field) is MultipleTypeField
+assert variant_field.hints[variant_field.flds[0][0]] == "wide"
+try:
+    variant_field.fld = ByteField("value", 0)
+except AttributeError:
+    assert bytes(TEST_VARIANT_CHILD()) == b"\x01\x12\x34"
+else:
+    raise AssertionError("MultipleTypeField.fld is read-only")
+
+= Inheriting an NDR union retains its dispatch and constructed state
+~ core field
+
+from scapy.layers.dcerpc import NDRPacket, NDRUnion, NDRUnionField
+
+class TEST_NDR_UNION_PARENT(NDRPacket):
+    fields_desc = [
+        ByteField("selector", 0),
+        NDRUnionField(
+            [(ByteField("value", 0), (lambda pkt: pkt.selector == 1,
+                                      lambda pkt, val: val.tag == 1), "alternate")],
+            ShortField("value", 0),
+            align=(1, 1),
+            switch_fmt=("B", "B"),
+        ),
+    ]
+
+class TEST_NDR_UNION_CHILD(TEST_NDR_UNION_PARENT):
+    selector = 1
+
+union = TEST_NDR_UNION_CHILD.fields_desc[1]
+assert type(union) is NDRUnionField
+assert union is TEST_NDR_UNION_PARENT.fields_desc[1]
+assert union.switch_fmt == ("B", "B") and union.align == (1, 1)
+assert union.name == "value" and union.default is None
+assert union.hints[union.flds[0][0]] == "alternate"
+assert union.ndr_fields == [union.flds[0][0], union.dflt]
+assert union.handles_deferred is False
+assert bytes(TEST_NDR_UNION_PARENT(value=NDRUnion(tag=0, value=7))) == b"\x00\x00\x00\x07"
+assert bytes(TEST_NDR_UNION_CHILD(value=NDRUnion(tag=1, value=7))) == b"\x01\x01\x07"
+decoded = TEST_NDR_UNION_CHILD(b"\x01\x01\x07")
+assert (decoded.value.tag, decoded.value.value) == (1, 7)
+
+= NDRUnionField.copy leaves the original union state intact
+~ core field fieldcopy
+
+from scapy.layers.dcerpc import NDRFullEmbPointerField, NDRUnion, NDRUnionField
+
+def union_copy_state(field):
+    return (
+        field.name, field.default, field.switch_fmt, field.align,
+        field.dflt, field.dflt.default, tuple(field.flds), dict(field.hints),
+        tuple(field.ndr_fields), field.handles_deferred,
+    )
+
+alternate = NDRFullEmbPointerField(ByteField("value", 1), ref=True)
+fallback = ShortField("value", 11)
+condition = lambda pkt: True
+owned_default = NDRUnion(tag=0, value=11)
+union = NDRUnionField([(alternate, condition, "pointer")], fallback, (4, 8), ("I", "Q"))
+union.default = owned_default
+before = union_copy_state(union)
+assert before == (
+    "value", owned_default, ("I", "Q"), (4, 8),
+    fallback, 11, ((alternate, condition),), {alternate: "pointer"},
+    (alternate, fallback), True,
+)
+
+# Existing NDR behavior delegates copy() to the fallback field.
+fallback_copy = union.copy()
+assert type(fallback_copy) is ShortField
+assert fallback_copy is not fallback
+assert fallback_copy.name == "value" and fallback_copy.default == 11
+assert union_copy_state(union) == before
+fallback_copy.default = 19
+assert union_copy_state(union) == before
+assert union.default is owned_default
+assert (union.default.tag, union.default.value) == (0, 11)
+
+= NDRFullPointerField.copy leaves the original pointer defaults intact
+~ core field fieldcopy
+
+from scapy.layers.dcerpc import NDRFullPointerField, NDRPointer
+
+value_field = ByteField("value", 4)
+pointer = NDRFullPointerField(value_field, ref=True)
+assert pointer.default is None
+pointer_default = NDRPointer(referent_id=7)
+pointer.default = pointer_default
+assert pointer.ref is True and pointer.fld.default == 4
+
+# Existing NDR behavior delegates copy() to the pointed-to field.
+value_copy = pointer.copy()
+assert type(value_copy) is ByteField
+assert value_copy is not value_field
+assert value_copy.name == "value" and value_copy.default == 4
+assert pointer.ref is True and pointer.default is pointer_default
+value_copy.default = 19
+assert pointer.ref is True and pointer.default is pointer_default
+assert pointer.default.referent_id == 7
+assert pointer.fld is value_field and value_field.default == 4
+
 + FlagsField
 
 = Test Flags Field Iterator
