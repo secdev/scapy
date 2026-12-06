@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: 34eee6199b81aa405de9f5a343e71107fff7fab5)
 % Import tests
 ~ not_pypy
 
@@ -92,3 +93,23 @@ with ThreadPoolExecutor(max_workers=NB_PROC) as _executor:
         _result = _future.result()
         assert _result.returncode == 0, \
             "%s set conf.debug_dissector as a side-effect\n%s" % (_futures[_future], _result.stderr)
+
+= Verify importing Scapy does not write an ANSI reset to stdout
+
+# colorama writes an ANSI reset to stdout on exit when it believes stdout is a
+# terminal, even when it is redirected. PYCHARM_HOSTED makes colorama believe
+# so, which reproduces the issue with a piped stdout (GH#5331).
+import os
+import subprocess
+import sys
+from scapy.consts import WINDOWS
+
+if WINDOWS:
+    env = dict(os.environ, PYCHARM_HOSTED="1")
+    result = subprocess.run(
+        [sys.executable, "-c", "from scapy.layers.l2 import Ether"],
+        capture_output=True, text=True, timeout=30, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "\x1b[0m" not in result.stdout, \
+        "Importing Scapy wrote an ANSI reset to stdout: %r" % result.stdout

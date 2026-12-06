@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: 63e50b7141bc9e4b954392222843f2934999b730)
 # SPDX-License-Identifier: GPL-2.0-only
 # This file is part of Scapy
 # See https://scapy.net/ for more information
@@ -106,7 +107,13 @@ if WINDOWS:
     # so we can't wait for IPython to call it
     try:
         import colorama
-        colorama.init()
+        # just_fix_windows_console() was added in colorama 0.4.6. Unlike
+        # init(), it does not register an exit handler that writes an ANSI
+        # reset to stdout even when it is redirected (GH#5331).
+        if hasattr(colorama, "just_fix_windows_console"):
+            colorama.just_fix_windows_console()
+        else:
+            colorama.init()
     except ImportError:
         pass
 
