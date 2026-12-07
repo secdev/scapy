@@ -42,6 +42,8 @@ assert type(TEST_EMPH_CHILD.fields_desc[0]) is Emph
 assert TEST_EMPH_CHILD.fields_desc[0].fld is not TEST_EMPH_PARENT.fields_desc[0].fld
 assert bytes(TEST_EMPH_CHILD()) == b"\x09"
 assert bytes(TEST_EMPH_PARENT()) == b"\x01"
+assert isinstance(Emph(ByteField("foo", 0)).copy(), Emph)
+assert isinstance(ConditionalField(ByteField("foo", 0), lambda pkt: True).copy(), ConditionalField)
 
 = ConditionnalField class
 ~ core field
