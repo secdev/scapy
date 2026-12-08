@@ -3950,6 +3950,29 @@ class _BluetoothLibcSocket(SuperSocket):
         if WINDOWS:
             warning("Not available on Windows")
             return
+
+        # Python 3.14+ binds the HCI channel natively on Linux (gh-70145).
+        # Detect the feature, not the version: the constants are Linux-only.
+        if hasattr(socket, "HCI_CHANNEL_USER"):
+            # Socket
+            try:
+                s = socket.socket(socket_domain, socket_type, socket_protocol)
+            except OSError as ex:
+                raise BluetoothSocketError(
+                    f"Unable to open socket({socket_domain}, {socket_type}, "
+                    f"{socket_protocol})") from ex
+
+            # Bind, releasing the descriptor if the channel is refused
+            try:
+                s.bind((sock_address.hci_dev, sock_address.hci_channel))
+            except OSError as ex:
+                s.close()
+                raise BluetoothSocketError("Unable to bind") from ex
+
+            # hci_fd is left unset: close() relies on it to detect libc sockets
+            self.ins = self.outs = s
+            return
+
         # Python socket and bind implementations do not allow us to pass down
         # the correct parameters. We must call libc functions directly via
         # ctypes.
@@ -3995,6 +4018,11 @@ class _BluetoothLibcSocket(SuperSocket):
 
     def close(self):
         if self.closed:
+            return
+
+        # Natively bound sockets own a single descriptor: close it normally
+        if not hasattr(self, "hci_fd"):
+            super().close()
             return
 
         # Properly close socket so we can free the device
