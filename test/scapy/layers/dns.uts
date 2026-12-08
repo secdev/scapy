@@ -31,6 +31,18 @@ assert val
 assert inet_pton(socket.AF_INET6, val[0].rdata)
 assert val == conf.netcache.dns_cache[b'google.com.;\x00\x1c']
 
+= DNS request over TCP using dns_resolve
+~ netaccess DNS
+
+try:
+    del conf.netcache.dns_cache[b'google.com.;\x00\x01']
+except KeyError:
+    pass
+
+val = dns_resolve(qname="google.com", qtype="A", tcp=True)
+assert val
+assert inet_pton(socket.AF_INET, val[0].rdata)
+
 = DNS resolution cache key holds a 16-bit query type
 ~ DNS
 
@@ -442,6 +454,10 @@ pkts = sniff(offline=[Ether(raw(two))], session=TCPSession)
 assert len(pkts) == 1
 assert pkts[0][DNS].id == 1
 assert pkts[0][DNS].payload[DNS].id == 1
+
+# Not enough data yet: wait for more
+assert DNS.tcp_reassemble(b"\x00") is None
+assert DNS.tcp_reassemble(data[:50]) is None
 
 # A length too short for a DNS header is kept as Raw
 assert isinstance(DNS.tcp_reassemble(b"\x00\x00"), Raw)
