@@ -1971,3 +1971,159 @@ assert p.bd_addr == ["66:55:44:33:22:11"]
 assert p.page_scan_repetition_mode == [1]
 assert p.rssi == [-64]
 assert raw(p) == hex_bytes("011122334455660100000000000000c0")
+
+
++ Bluetooth HCI channel sockets
+
+= BluetoothUserSocket - native HCI channel binding
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+        mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    bt_socket.HCI_CHANNEL_USER = 1
+    bt_native = bt_socket.socket.return_value
+    bt_native.fileno.return_value = 7
+    bt_sock = BluetoothUserSocket(2)
+    bt_socket.socket.assert_called_once_with(31, 3, 1)
+    bt_native.bind.assert_called_once_with((2, HCI_CHANNEL_USER))
+    assert bt_sock.ins is bt_native and bt_sock.outs is bt_native
+    assert not hasattr(bt_sock, "hci_fd")
+    bt_sock.close()
+    bt_sock.close()
+    bt_native.close.assert_called_once_with()
+    bt_socket.fromfd.assert_not_called()
+    bt_loadlibrary.assert_not_called()
+
+assert bt_sock.closed
+
+= BluetoothMonitorSocket - native HCI channel binding
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+        mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    bt_socket.HCI_CHANNEL_USER = 1
+    bt_native = bt_socket.socket.return_value
+    bt_native.fileno.return_value = 7
+    bt_sock = BluetoothMonitorSocket()
+    bt_socket.socket.assert_called_once_with(31, 3, 1)
+    bt_native.bind.assert_called_once_with((HCI_DEV_NONE, HCI_CHANNEL_MONITOR))
+    bt_sock.close()
+    bt_native.close.assert_called_once_with()
+    bt_loadlibrary.assert_not_called()
+
+assert bt_sock.closed
+
+= HCI channel sockets - native binding errors
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    bt_socket.HCI_CHANNEL_USER = 1
+    bt_socket.socket.side_effect = OSError(93, "Protocol not supported")
+    try:
+        BluetoothUserSocket(0)
+        assert False, "socket() failure was not reported"
+    except BluetoothSocketError as ex:
+        assert str(ex) == "Unable to open socket(31, 3, 1)"
+        assert isinstance(ex.__cause__, OSError)
+    bt_socket.socket.side_effect = None
+    bt_native = bt_socket.socket.return_value
+    bt_native.bind.side_effect = PermissionError(1, "Operation not permitted")
+    try:
+        BluetoothUserSocket(0)
+        assert False, "bind() failure was not reported"
+    except BluetoothSocketError as ex:
+        assert str(ex) == "Unable to bind"
+        assert isinstance(ex.__cause__, PermissionError)
+    bt_native.close.assert_called_once_with()
+
+= BluetoothUserSocket - libc fallback HCI channel binding
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+        mock.patch("ctypes.util.find_library", return_value="libc.so.6"), \
+        mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    del bt_socket.HCI_CHANNEL_USER
+    bt_libc = bt_loadlibrary.return_value
+    bt_libc.socket.return_value = 5
+    bt_libc.bind.return_value = 0
+    bt_socket.fromfd.return_value.fileno.return_value = 6
+    bt_sock = BluetoothUserSocket(2)
+    bt_socket.socket.assert_not_called()
+    bt_loadlibrary.assert_called_once_with("libc.so.6")
+    bt_libc.socket.assert_called_once_with(31, 3, 1)
+    bt_fd, bt_addr, bt_addrlen = bt_libc.bind.call_args[0]
+    assert (bt_fd, bt_addrlen) == (5, 6)
+    assert bt_addr.contents.sin_family == 31
+    assert bt_addr.contents.hci_dev == 2
+    assert bt_addr.contents.hci_channel == HCI_CHANNEL_USER
+    bt_socket.fromfd.assert_called_once_with(5, 31, 3, 1)
+    assert bt_sock.ins is bt_socket.fromfd.return_value
+    assert bt_sock.hci_fd == 5
+    bt_sock.close()
+    bt_sock.close()
+    assert [call[0] for call in bt_libc.close.call_args_list] == [(6,), (5,)]
+
+assert bt_sock.closed
+
+= BluetoothMonitorSocket - libc fallback HCI channel binding
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+        mock.patch("ctypes.util.find_library", return_value="libc.so.6"), \
+        mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    del bt_socket.HCI_CHANNEL_USER
+    bt_libc = bt_loadlibrary.return_value
+    bt_libc.socket.return_value = 5
+    bt_libc.bind.return_value = 0
+    bt_socket.fromfd.return_value.fileno.return_value = 6
+    bt_sock = BluetoothMonitorSocket()
+    bt_socket.socket.assert_not_called()
+    bt_addr = bt_libc.bind.call_args[0][1]
+    assert bt_addr.contents.hci_dev == HCI_DEV_NONE
+    assert bt_addr.contents.hci_channel == HCI_CHANNEL_MONITOR
+    bt_sock.close()
+    assert [call[0] for call in bt_libc.close.call_args_list] == [(6,), (5,)]
+
+assert bt_sock.closed
+
+= HCI channel sockets - libc fallback binding errors
+
+from unittest import mock
+
+with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
+        mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+        mock.patch("ctypes.util.find_library", return_value="libc.so.6"), \
+        mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
+    bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
+    del bt_socket.HCI_CHANNEL_USER
+    bt_libc = bt_loadlibrary.return_value
+    bt_libc.socket.return_value = -1
+    try:
+        BluetoothUserSocket(0)
+        assert False, "socket() failure was not reported"
+    except BluetoothSocketError as ex:
+        assert str(ex) == "Unable to open socket(31, 3, 1)"
+    bt_libc.socket.return_value = 5
+    bt_libc.bind.return_value = -1
+    try:
+        BluetoothUserSocket(0)
+        assert False, "bind() failure was not reported"
+    except BluetoothSocketError as ex:
+        assert str(ex) == "Unable to bind"
+    bt_socket.socket.assert_not_called()
+    bt_socket.fromfd.assert_not_called()
