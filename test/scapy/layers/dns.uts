@@ -31,6 +31,18 @@ assert val
 assert inet_pton(socket.AF_INET6, val[0].rdata)
 assert val == conf.netcache.dns_cache[b'google.com.;\x00\x1c']
 
+= DNS request over TCP using dns_resolve
+~ netaccess DNS
+
+try:
+    del conf.netcache.dns_cache[b'google.com.;\x00\x01']
+except KeyError:
+    pass
+
+val = dns_resolve(qname="google.com", qtype="A", tcp=True)
+assert val
+assert inet_pton(socket.AF_INET, val[0].rdata)
+
 = DNS resolution cache key holds a 16-bit query type
 ~ DNS
 
@@ -417,6 +429,38 @@ except Scapy_Exception as e:
     assert str(e) == "Malformed DNS message: invalid length!"
 
 conf.debug_dissector = _old_dbg
+
+= DNS - DNS over TCP with TCPSession
+
+ans = DNSTCP(id=1, qr=1, qd=DNSQR(qname="example.com", qtype="TXT"),
+             an=DNSRR(rrname="example.com", type="TXT", rdata=["A" * 200]))
+data = raw(ans)
+base = Ether(src="00:00:00:00:00:01", dst="00:00:00:00:00:02") / IP(src="10.0.0.1", dst="10.0.0.2")
+
+# One message split over two segments
+seg1 = base / TCP(sport=53, dport=40000, flags="A", seq=1) / data[:50]
+seg2 = base / TCP(sport=53, dport=40000, flags="PA", seq=51) / data[50:]
+with no_debug_dissector():
+    segs = [Ether(raw(seg1)), Ether(raw(seg2))]
+
+pkts = sniff(offline=segs, session=TCPSession)
+assert len(pkts) == 1
+assert pkts[0][DNS].id == 1
+assert pkts[0][DNS].an[0].rdata == [b"A" * 200]
+
+# Two messages in one segment
+two = base / TCP(sport=53, dport=40001, flags="PA", seq=1) / (data + data)
+pkts = sniff(offline=[Ether(raw(two))], session=TCPSession)
+assert len(pkts) == 1
+assert pkts[0][DNS].id == 1
+assert pkts[0][DNS].payload[DNS].id == 1
+
+# Not enough data yet: wait for more
+assert DNS.tcp_reassemble(b"\x00") is None
+assert DNS.tcp_reassemble(data[:50]) is None
+
+# A length too short for a DNS header is kept as Raw
+assert isinstance(DNS.tcp_reassemble(b"\x00\x00"), Raw)
 
 = DNS - dns_compress on decompressed packet
 
