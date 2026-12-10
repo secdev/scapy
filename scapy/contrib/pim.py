@@ -7,6 +7,7 @@
 """
 References:
   - https://tools.ietf.org/html/rfc4601
+  - https://tools.ietf.org/html/rfc7761
   - https://www.iana.org/assignments/pim-parameters/pim-parameters.xhtml
 """
 import struct
@@ -53,8 +54,12 @@ class PIMv2Hdr(Packet):
         """
         p += pay
         if self.chksum is None:
+            # RFC7761 sect 4.9.3 - the Register checksum only covers the PIM
+            # header and the 4 bytes that follow it, not the encapsulated
+            # multicast data packet.
+            ck_data = p[:8] if self.type == 1 else p
             if isinstance(self.underlayer, IP):
-                ck = checksum(p)
+                ck = checksum(ck_data)
                 # ck = in4_chksum(103, self.underlayer, p)
                 # According to RFC768 if the result checksum is 0, it should be set to 0xFFFF  # noqa: E501
                 if ck == 0:
@@ -62,7 +67,7 @@ class PIMv2Hdr(Packet):
                 p = p[:2] + struct.pack("!H", ck) + p[4:]
 
             elif isinstance(self.underlayer, IPv6) or isinstance(self.underlayer, _IPv6ExtHdr):  # noqa: E501
-                ck = in6_chksum(103, self.underlayer, p)  # noqa: E501
+                ck = in6_chksum(103, self.underlayer, ck_data)  # noqa: E501
                 # According to RFC2460 if the result checksum is 0, it should be set to 0xFFFF  # noqa: E501
                 if ck == 0:
                     ck = 0xFFFF
@@ -285,7 +290,59 @@ class PIMv2JoinPrune(_PIMGenericTlvBase):
     ]
 
 
+##################################
+# PIMv2 Register
+##################################
+class PIMv2Register(Packet):
+    name = "PIMv2 Register"
+    fields_desc = [
+        BitField("border", 0, 1),
+        BitField("null", 0, 1),
+        BitField("reserved", 0, 30),
+    ]
+
+    def guess_payload_class(self, payload):
+        # RFC7761 sect 4.9.3 - the multicast data packet is encapsulated as
+        # a full IP packet, of the same address family as the PIM packet.
+        if payload:
+            ip_version = payload[0] >> 4
+            if ip_version == 4:
+                return IP
+            if ip_version == 6:
+                return IPv6
+        return super().guess_payload_class(payload)
+
+
+##################################
+# PIMv2 Register-Stop
+##################################
+class PIMv2RegisterStop(Packet):
+    name = "PIMv2 Register-Stop"
+    fields_desc = [
+        ByteField("group_addr_family", 1),
+        ByteField("group_encoding_type", 0),
+        BitField("group_bidirection", 0, 1),
+        BitField("group_reserved", 0, 6),
+        BitField("group_admin_scope_zone", 0, 1),
+        ByteField("group_mask_len", 32),
+        MultipleTypeField(
+            [(IP6Field("group", "::"),
+              lambda pkt: pkt.group_addr_family == 2)],
+            IPField("group", "0.0.0.0")
+        ),
+        ByteField("source_addr_family", 1),
+        ByteField("source_encoding_type", 0),
+        MultipleTypeField(
+            [(IP6Field("source", "::"),
+              lambda pkt: pkt.source_addr_family == 2)],
+            IPField("source", "0.0.0.0")
+        ),
+    ]
+
+
 bind_layers(IP, PIMv2Hdr, proto=103)
 bind_layers(IPv6, PIMv2Hdr, nh=103)
 bind_layers(PIMv2Hdr, PIMv2Hello, type=0)
+bind_layers(PIMv2Hdr, PIMv2Register, type=1)
+bind_layers(PIMv2Hdr, PIMv2RegisterStop, type=2)
 bind_layers(PIMv2Hdr, PIMv2JoinPrune, type=3)
