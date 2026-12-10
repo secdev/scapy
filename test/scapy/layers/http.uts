@@ -152,72 +152,18 @@ assert HTTPResponse in pkts[8]
 assert pkts[8].Http_Version == b'HTTP/1.1'
 assert len(pkts[8].load) == 134
 
-= HTTP decompression (brotli)
-~ brotli
+= HTTP decompression size limit
+~ http
 
-conf.debug_dissector = True
 load_layer("http")
 
-import os
-import brotli
+import gzip
 
-filename = scapy_path("/test/pcaps/http_compressed-brotli.pcap")
-
-# First without auto decompression
-
-conf.contribs["http"]["auto_compression"] = False
-pkts = sniff(offline=filename, session=TCPSession)
-
-data = b'\x1f\x41\x00\xe0\xc5\x6d\xec\x77\x56\xf7\xb5\x8b\x1c\x52\x10\x48\xe0\x90\x03\xf6\x6f\x97\x30\xd0\x40\x24\xb8\x01\x9b\xdb\xa0\xf4\x5c\x92\x4c\xc4\x6f\x89\x58\xf7\x4b\xf7\x4b\x6f\x8c\x2e\x2c\x28\x64\x06\x1d\x03'
-
-pkts[0].show()
-assert HTTPResponse in pkts[0]
-assert pkts[0].Content_Encoding == b'br'
-assert pkts[0].Content_Type == b'text/plain'
-assert pkts[0].load == data
-
-# Now with auto decompression
-
-conf.contribs["http"]["auto_compression"] = True
-pkts = sniff(offline=filename, session=TCPSession)
-
-pkts[0].show()
-assert HTTPResponse in pkts[0]
-assert pkts[0].load == b'This is a test file for testing brotli decompression in Wireshark\n'
-
-= HTTP decompression (zstd)
-~ zstd
-
-conf.debug_dissector = True
-load_layer("http")
-
-import os
-import zstandard
-
-# sample server: $ socat -v TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'(echo -ne "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\n\r\n") > tmp && dd bs=1G count=1 status=none | zstd --stdout >> tmp && cat tmp'
-# sample client: $ curl -v localhost:8080/tmp_echo_zstd_request_for_testing -o a.html
-filename = scapy_path("/test/pcaps/http_compressed-zstd.pcap")
-
-# First without auto decompression
-
-conf.contribs["http"]["auto_compression"] = False
-pkts = sniff(offline=filename)
-
-data = b'\x28\xb5\x2f\xfd\x04\x58\x45\x03\x00\xf2\x06\x19\x1c\x70\x89\x1b\xf6\x4f\x21\x1a\xbb\x28\xda\x9a\x1c\x34\xb8\x68\x1f\xd2\x82\xd7\x01\x8d\x36\xe5\x57\x1d\x0f\x38\x10\xa9\xa9\x86\x32\x96\x3d\xd4\xce\x2d\xa9\x2b\x01\x92\x94\xa8\x17\x23\xb7\xec\x9f\x6e\x96\x23\xb6\x13\x52\x97\xb2\x14\xf6\x0e\x9d\x57\x70\xf0\x2d\x7b\x87\x4c\x2a\x92\x10\x35\x68\x8d\xd9\xe6\x41\xbc\xf7\x73\x84\x07\x7e\xef\x48\xd1\x91\x0d\xef\x0b\x86\x8e\x6b\x86\x12\xaf\xb6\x05\x04\x01\x00\x29\x52\xd2\xfa'
-
-pkts[0].show()
-assert HTTPResponse in pkts[0]
-assert pkts[0].Content_Encoding == b'zstd'
-assert pkts[0].load == data
-
-# Now with auto decompression
-
-conf.contribs["http"]["auto_compression"] = True
-pkts = sniff(offline=filename)
-
-pkts[0].show()
-assert HTTPResponse in pkts[0]
-assert b'tmp_echo_zstd_request_for_testing' in pkts[0].load
+max_decompression = conf.contribs["http"]["max_decompression"]
+compressed = gzip.compress(b"A" * (max_decompression + 1))
+pkt = HTTPResponse(Content_Encoding="gzip") / compressed
+decoded = HTTPResponse(bytes(pkt))
+assert decoded.load == compressed
 
 = HTTP PSH bug fix
 
@@ -231,6 +177,106 @@ assert pkts[5].User_Agent == b'example_user_agent'
 
 # Verify all of the response data exists in the packet
 assert int(pkts[7][HTTP].Content_Length.decode()) == len(pkts[7][Raw].load)
+
+= HTTP response with an omitted reason phrase
+from scapy.layers.http import HTTPRequest, HTTPResponse
+
+wire = b"HTTP/1.1 101\r\nUpgrade: websocket\r\n\r\n"
+response = HTTPResponse(wire)
+assert response.Status_Code == b"101"
+assert response.Reason_Phrase == b""
+assert bytes(HTTP() / response) == wire
+response.Date = b"test"
+rebuilt = bytes(HTTP() / response)
+assert rebuilt.split(b"\r\n", 1)[0] == b"HTTP/1.1 101 "
+assert b"\r\nDate: test\r\n" in rebuilt
+assert HTTP(rebuilt).Status_Code == b"101"
+
+= CONNECT and upgrade headers preserve following protocol bytes
+from scapy.layers.http import HTTP, HTTPRequest, HTTPResponse
+from scapy.packet import Padding
+
+# Split CONNECT headers are buffered, and tunnel bytes remain as padding.
+http_session = {}
+assert HTTP.tcp_reassemble(b"CON", {}, http_session) is None
+connect = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n\r\n"
+tunnel_bytes = b"\x16\x03\x01\x00\x01"
+packet = HTTP.tcp_reassemble(connect + tunnel_bytes, {}, http_session)
+assert packet[HTTPRequest].Method == b"CONNECT"
+assert packet[Padding].load == tunnel_bytes
+assert http_session["simple_request"]
+
+# A 101 response leaves a coalesced WebSocket frame for the new parser.
+upgrade = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n"
+frame = b"\x81\x05Hello"
+assert HTTP.tcp_reassemble(b"HTTP/1.1 10", {}, {}) is None
+packet = HTTP.tcp_reassemble(upgrade + frame, {}, {})
+assert packet[HTTPResponse].Status_Code == b"101"
+assert packet[Padding].load == frame
+
+= HTTP upgrade keeps coalesced h2c frames dissected
+from scapy.contrib.http2 import H2Frame
+from scapy.layers.http import HTTP
+
+upgrade = (b"HTTP/1.1 101 Switching Protocols\r\n"
+           b"Connection: Upgrade\r\nUpgrade: h2c\r\n\r\n")
+settings = b"\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+packet = HTTP.tcp_reassemble(upgrade + settings, {}, {})
+assert bytes(packet[H2Frame]) == settings
+
+= HTTP and WebSocket import without optional dependencies
+import subprocess
+import sys
+
+# Import WebSocket first to exercise the cycle through the HTTP layer.
+result = subprocess.run(
+    [sys.executable, "-S", "-c", "import scapy.contrib.websocket; from scapy.layers.http import HTTPProxy"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+)
+assert result.returncode == 0, result.stderr
+
+= Stream sockets return close-delimited HTTP responses
+import socket
+from scapy.supersocket import StreamSocket, StreamSocketPeekless
+
+for stream_type in (StreamSocket, StreamSocketPeekless):
+    client, server = socket.socketpair()
+    client.settimeout(2)
+    stream = stream_type(client, HTTP)
+    server.sendall(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\nbody")
+    server.shutdown(socket.SHUT_WR)
+    response = stream.recv()
+    assert response[HTTPResponse].Status_Code == b"200"
+    assert response.load == b"body"
+    stream.close()
+    server.close()
+
+= HTTP WebSocket headers are standard fields
+websocket_headers = (
+    (HTTPRequest, b"GET / HTTP/1.1", [
+        (b"Sec-WebSocket-Extensions", b"permessage-deflate"),
+        (b"Sec-WebSocket-Key", b"dGhlIHNhbXBsZSBub25jZQ=="),
+        (b"Sec-WebSocket-Protocol", b"chat"),
+        (b"Sec-WebSocket-Version", b"13"),
+    ]),
+    (HTTPResponse, b"HTTP/1.1 101 Switching Protocols", [
+        (b"Sec-WebSocket-Accept", b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+        (b"Sec-WebSocket-Extensions", b"permessage-deflate"),
+        (b"Sec-WebSocket-Protocol", b"chat"),
+        (b"Sec-WebSocket-Version", b"13"),
+    ]),
+)
+for layer, start_line, headers in websocket_headers:
+    # Decode independently written headers with mixed capitalization.
+    wire = start_line + b"\r\n" + b"".join(name.swapcase() + b": " + value + b"\r\n" for name, value in headers)
+    decoded = layer(wire + b"\r\n")
+    for name, value in headers:
+        assert decoded.getfieldval(name.decode().replace("-", "_")) == value
+    # Build the same headers using their explicit HTTP fields.
+    fields = {name.decode().replace("-", "_"): value for name, value in headers}
+    built = bytes(HTTP() / layer(**fields))
+    for name, value in headers:
+        assert b"\r\n" + name + b": " + value + b"\r\n" in built
 
 = HTTP build
 

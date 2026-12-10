@@ -19,7 +19,7 @@ import struct
 
 from scapy.automaton import select_objects
 from scapy.config import conf, crypto_validator
-from scapy.error import log_runtime
+from scapy.error import Scapy_Exception, log_runtime
 from scapy.packet import Packet, bind_layers, bind_top_down
 from scapy.fields import (
     ByteEnumField,
@@ -1096,7 +1096,7 @@ class SMB2_Header(Packet):
         )
         if self.SecuritySignature != sig:
             log_runtime.error("SMB signature is invalid !")
-            raise Exception("ERROR: SMB signature is invalid !")
+            raise Scapy_Exception("ERROR: SMB signature is invalid !")
 
     def encrypt(self, dialect, EncryptionKey, CipherId):
         """
@@ -3908,7 +3908,6 @@ class SMBSession(DefaultSession):
         self.SupportsEncryption = False
         self.EncryptData = False
         self.TreeEncryptData = False
-        self.EncryptionRequired = False
         self.SigningKey = None
         self.EncryptionKey = None
         self.DecryptionKey = None
@@ -4049,7 +4048,9 @@ class SMBSession(DefaultSession):
                 self.DecryptionKey,
                 CipherId=self.CipherId,
             )
-        elif self.EncryptionRequired and (self.EncryptData or self.TreeEncryptData):
+        elif self.EncryptData or self.TreeEncryptData:
+            # [MS-SMB2] sect 3.2.5.1.1 / 3.3.5.2.1: an unencrypted message is
+            # discarded when encryption is in effect for the session or tree.
             raise ValueError("SMB encryption is required")
         # Signature is verified in SMBStreamSocket
         return pkt

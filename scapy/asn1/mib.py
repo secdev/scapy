@@ -278,6 +278,9 @@ nist_oids = {
     "2.16.840.1.101.3.4.3.17": "ml-dsa-44",
     "2.16.840.1.101.3.4.3.18": "ml-dsa-65",
     "2.16.840.1.101.3.4.3.19": "ml-dsa-87",
+    "2.16.840.1.101.3.4.4.1": "ml-kem-512",
+    "2.16.840.1.101.3.4.4.2": "ml-kem-768",
+    "2.16.840.1.101.3.4.4.3": "ml-kem-1024",
 }
 
 #       thawte      #
@@ -800,7 +803,8 @@ x509_oids = {}
 for oids_set in x509_oids_sets:
     x509_oids.update(oids_set)
 
-conf.mib = MIBDict(_name="MIB", **x509_oids)
+conf.mib = MIBDict(_name="MIB")
+conf.mib.update(x509_oids)
 
 
 #########################
