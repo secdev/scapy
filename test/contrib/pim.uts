@@ -131,6 +131,80 @@ assert raw(prune_pkt) == b'\x01\x00^\x00\x00\r\xc2\x02=\x80\x00\x01\x08\x00E\xc0
 
 
 
+= PIMv2 Register - build and dissect
+
+register_data = b'\x01\x00^\x00\x00\r\x00\x00^\x00S\x01\x08\x00E\x00\x00=\x00\x01\x00\x00@gfW\n\x00\x00\x01\n\x00\x00\x02!\x00\xde\xff\x00\x00\x00\x00E\x00\x00!\x00\x01\x00\x00@\x11\xc8\xc7\xc0\x00\x02\x01\xef\x01\x01\x01\x13\x8c\x13\x8c\x00\r\xe2\xe5hello'
+
+register_pkt = Ether(register_data)
+
+assert (register_pkt[PIMv2Hdr].version == 2)
+assert (register_pkt[PIMv2Hdr].type == 1)
+assert (register_pkt[PIMv2Hdr].chksum == 0xdeff)
+assert (register_pkt[PIMv2Register].border == 0)
+assert (register_pkt[PIMv2Register].null == 0)
+assert (register_pkt[PIMv2Register].reserved == 0)
+assert (register_pkt[PIMv2Register].payload[IP].src == "192.0.2.1")
+assert (register_pkt[PIMv2Register].payload[IP].dst == "239.1.1.1")
+assert (register_pkt[PIMv2Register].payload[UDP].sport == 5004)
+assert (register_pkt[PIMv2Register].payload[UDP].dport == 5004)
+assert (bytes(register_pkt) == register_data)
+
+register_build_pkt = Ether(dst="01:00:5e:00:00:0d", src="00:00:5e:00:53:01")/\
+                     IP(src="10.0.0.1", dst="10.0.0.2", ttl=64)/\
+                     PIMv2Hdr(type=1)/\
+                     PIMv2Register(border=0, null=0)/\
+                     IP(src="192.0.2.1", dst="239.1.1.1")/\
+                     UDP(sport=5004, dport=5004)/Raw(b"hello")
+
+assert (raw(register_build_pkt) == register_data)
+
+= PIMv2 Null-Register - build and dissect
+
+null_register_data = b'\x01\x00^\x00\x00\r\x00\x00^\x00S\x01\x08\x00E\x00\x000\x00\x01\x00\x00@gfd\n\x00\x00\x01\n\x00\x00\x02!\x00\x9e\xff@\x00\x00\x00E\x00\x00\x14\x00\x01\x00\x00@g\xc8~\xc0\x00\x02\x01\xef\x01\x01\x01'
+
+null_register_pkt = Ether(null_register_data)
+
+assert (null_register_pkt[PIMv2Hdr].type == 1)
+assert (null_register_pkt[PIMv2Register].border == 0)
+assert (null_register_pkt[PIMv2Register].null == 1)
+assert (null_register_pkt[PIMv2Register].payload[IP].src == "192.0.2.1")
+assert (null_register_pkt[PIMv2Register].payload[IP].dst == "239.1.1.1")
+assert (null_register_pkt[PIMv2Register].payload[IP].proto == 103)
+assert (bytes(null_register_pkt) == null_register_data)
+
+null_register_build_pkt = Ether(dst="01:00:5e:00:00:0d", src="00:00:5e:00:53:01")/\
+                          IP(src="10.0.0.1", dst="10.0.0.2", ttl=64)/\
+                          PIMv2Hdr(type=1)/\
+                          PIMv2Register(null=1)/\
+                          IP(version=4, ihl=5, len=20, proto=103, src="192.0.2.1", dst="239.1.1.1")
+
+assert (raw(null_register_build_pkt) == null_register_data)
+
+= PIMv2 Register-Stop - build and dissect
+
+register_stop_data = b'\x00\x00^\x00S\x02\x00\x00^\x00S\x01\x08\x00E\x00\x00&\x00\x01\x00\x00@gfn\n\x00\x00\x02\n\x00\x00\x01"\x00)\xdb\x01\x00\x00 \xef\x01\x01\x01\x01\x00\xc0\x00\x02\x01'
+
+register_stop_pkt = Ether(register_stop_data)
+
+assert (register_stop_pkt[PIMv2Hdr].type == 2)
+assert (register_stop_pkt[PIMv2RegisterStop].group_addr_family == 1)
+assert (register_stop_pkt[PIMv2RegisterStop].group_encoding_type == 0)
+assert (register_stop_pkt[PIMv2RegisterStop].group_bidirection == 0)
+assert (register_stop_pkt[PIMv2RegisterStop].group_mask_len == 32)
+assert (register_stop_pkt[PIMv2RegisterStop].group == "239.1.1.1")
+assert (register_stop_pkt[PIMv2RegisterStop].source_addr_family == 1)
+assert (register_stop_pkt[PIMv2RegisterStop].source_encoding_type == 0)
+assert (register_stop_pkt[PIMv2RegisterStop].source == "192.0.2.1")
+assert (bytes(register_stop_pkt) == register_stop_data)
+
+register_stop_build_pkt = Ether(dst="00:00:5e:00:53:02", src="00:00:5e:00:53:01")/\
+                          IP(src="10.0.0.2", dst="10.0.0.1", ttl=64)/\
+                          PIMv2Hdr(type=2)/\
+                          PIMv2RegisterStop(group="239.1.1.1", source="192.0.2.1")
+
+assert (raw(register_stop_build_pkt) == register_stop_data)
+
+
 ####################################################################################
 # IPv6 added
 ####################################################################################
@@ -271,5 +345,49 @@ prune_pkt6 = Ether(dst='33:33:00:00:00:0d', src='02:00:00:00:00:01')/ \
 
 
 assert raw(prune_pkt6) == jp_data6prune
+
+= IPv6 PIMv2 Register - build and dissect
+
+register_data6 = b'33\x00\x00\x00\r\x00\x00^\x00S\x01\x86\xdd`\x00\x00\x00\x00=g@ \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01 \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02!\x00\x83\x1b\x00\x00\x00\x00`\x00\x00\x00\x00\r\x11@ \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\xff\x0e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x13\x8c\x13\x8c\x00\rh\x11hello'
+
+register_pkt6 = Ether(register_data6)
+
+assert (register_pkt6[PIMv2Hdr].type == 1)
+assert (register_pkt6[PIMv2Register].null == 0)
+assert (register_pkt6[PIMv2Register].payload[IPv6].src == "2001:db8::10")
+assert (register_pkt6[PIMv2Register].payload[IPv6].dst == "ff0e::1")
+assert (register_pkt6[PIMv2Register].payload[UDP].sport == 5004)
+assert (bytes(register_pkt6) == register_data6)
+
+register_build_pkt6 = Ether(dst="33:33:00:00:00:0d", src="00:00:5e:00:53:01")/\
+                      IPv6(src="2001:db8::1", dst="2001:db8::2", hlim=64)/\
+                      PIMv2Hdr(type=1)/\
+                      PIMv2Register()/\
+                      IPv6(src="2001:db8::10", dst="ff0e::1")/\
+                      UDP(sport=5004, dport=5004)/Raw(b"hello")
+
+assert (raw(register_build_pkt6) == register_data6)
+
+= IPv6 PIMv2 Register-Stop - build and dissect
+
+register_stop_data6 = b'\x00\x00^\x00S\x02\x00\x00^\x00S\x01\x86\xdd`\x00\x00\x00\x00*g@ \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02 \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"\x00P\xa0\x02\x00\x00\x80\xff\x0e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x00 \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10'
+
+register_stop_pkt6 = Ether(register_stop_data6)
+
+assert (register_stop_pkt6[PIMv2Hdr].type == 2)
+assert (register_stop_pkt6[PIMv2RegisterStop].group_addr_family == 2)
+assert (register_stop_pkt6[PIMv2RegisterStop].group_mask_len == 128)
+assert (register_stop_pkt6[PIMv2RegisterStop].group == "ff0e::1")
+assert (register_stop_pkt6[PIMv2RegisterStop].source_addr_family == 2)
+assert (register_stop_pkt6[PIMv2RegisterStop].source == "2001:db8::10")
+assert (bytes(register_stop_pkt6) == register_stop_data6)
+
+register_stop_build_pkt6 = Ether(dst="00:00:5e:00:53:02", src="00:00:5e:00:53:01")/\
+                           IPv6(src="2001:db8::2", dst="2001:db8::1", hlim=64)/\
+                           PIMv2Hdr(type=2)/\
+                           PIMv2RegisterStop(group_addr_family=2, group_mask_len=128, group="ff0e::1",
+                                             source_addr_family=2, source="2001:db8::10")
+
+assert (raw(register_stop_build_pkt6) == register_stop_data6)
 
 
