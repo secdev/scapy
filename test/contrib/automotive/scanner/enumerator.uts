@@ -1,11 +1,10 @@
 % Regression tests for enumerators
-~ linux
 
 + Load general modules
 
 = Load contribution layer
 
-from scapy.contrib.automotive.scanner.enumerator import _AutomotiveTestCaseScanResult, ServiceEnumerator, StateGenerator, StateGeneratingServiceEnumerator
+from scapy.contrib.automotive.scanner.enumerator import _AutomotiveTestCaseScanResult, ISOTP_ECOMM, ServiceEnumerator, StateGenerator, StateGeneratingServiceEnumerator
 from scapy.contrib.automotive.scanner.test_case import TestCaseGenerator, AutomotiveTestCase
 from scapy.contrib.automotive.scanner.executor import AutomotiveTestCaseExecutor
 from scapy.contrib.isotp import ISOTP
@@ -418,7 +417,7 @@ class ISOTPTimeoutSocket:
 
 state = EcuState(session=1)
 event = ISOTPInterEvent()
-sock = ISOTPTimeoutSocket([OSError(errno.ECOMM, "FC timeout"), UDS(b"\x41"), OSError(errno.ECOMM, "FC timeout"), OSError(errno.ECOMM, "FC timeout"), UDS(b"\x43")])
+sock = ISOTPTimeoutSocket([OSError(ISOTP_ECOMM, "FC timeout"), UDS(b"\x41"), OSError(ISOTP_ECOMM, "FC timeout"), OSError(ISOTP_ECOMM, "FC timeout"), UDS(b"\x43")])
 enum = MyTestCase()
 enum.execute(sock, state, count=3, inter=0.01, adaptive_inter=True, adaptive_inter_step=0.02, adaptive_inter_max=0.05, retry_if_none_received=True, stop_event=event)
 assert sock.wait_tx_done
@@ -436,7 +435,7 @@ assert not enum._adaptive_inter_active
 = Delay persists across resumed executions with transport retry disabled
 
 event = ISOTPInterEvent()
-sock = ISOTPTimeoutSocket([OSError(errno.ECOMM, "FC timeout"), UDS(b"\x42")])
+sock = ISOTPTimeoutSocket([OSError(ISOTP_ECOMM, "FC timeout"), UDS(b"\x42")])
 enum = MyTestCase()
 enum.execute(sock, state, count=1, adaptive_inter=True, adaptive_inter_retry=False, retry_if_none_received=True, stop_event=event)
 assert sock.sent == [b"\x01"]
@@ -450,7 +449,7 @@ assert event.delays == [0, 0.01]
 
 enum = MyTestCase()
 enum._retry_pkt[state] = UDS(b"\x01")
-sock = ISOTPTimeoutSocket([OSError(errno.ECOMM, "FC timeout")])
+sock = ISOTPTimeoutSocket([OSError(ISOTP_ECOMM, "FC timeout")])
 enum.execute(sock, state, count=1, adaptive_inter=True, adaptive_inter_retry=False, retry_if_none_received=True, stop_event=ISOTPInterEvent())
 assert len(sock.sent) == 1
 assert not enum._retry_pkt[state]
@@ -486,7 +485,7 @@ assert event.delays == [0.02]
 = Stop during backoff does not send a retry or leave TesterPresent disabled
 
 enum = MyTestCase()
-sock = ISOTPTimeoutSocket([OSError(errno.ECOMM, "FC timeout")])
+sock = ISOTPTimeoutSocket([OSError(ISOTP_ECOMM, "FC timeout")])
 sender = Mock()
 enum._tester_present_sender = sender
 enum.execute(sock, state, adaptive_inter=True, disable_tps_while_sending=True, stop_event=ISOTPInterEvent(cancel_after=2))
