@@ -1532,7 +1532,7 @@ class smbclient(CLIUtil):
         results = [
             (
                 x[0],
-                "+".join(y.lstrip("FILE_ATTRIBUTE_") for y in str(x[1]).split("+")),
+                str(x[1]).replace("FILE_ATTRIBUTE_", ""),
                 human_size(x[2]),
                 fld.i2repr(None, x[3]),
             )
