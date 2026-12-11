@@ -310,6 +310,78 @@ finally:
         pass
     conf.use_pcap = _old_usepcap
 
+= libpcap - snaplen and buffer size passed to open_pcap, GH#4680
+~ libpcap
+
+from unittest import mock
+
+_old_usepcap = conf.use_pcap
+conf.use_pcap = True
+
+from scapy.arch import libpcap as _libpcap
+
+_opened_kwargs = []
+_fake_fd = mock.MagicMock()
+_fake_fd.datalink.return_value = 1
+
+def _fake_open_pcap(**kwargs):
+    _opened_kwargs.append(kwargs)
+    return _fake_fd
+
+try:
+    # open_pcap only exists when a libpcap provider is available
+    if hasattr(_libpcap, "open_pcap"):
+        with mock.patch.object(_libpcap, "open_pcap", _fake_open_pcap):
+            _socket = _libpcap.L2pcapListenSocket(snaplen=64, buffer_size=1024)
+            _socket.close()
+        assert _opened_kwargs[-1]["snaplen"] == 64
+        assert _opened_kwargs[-1]["buffer_size"] == 1024
+        with mock.patch.object(_libpcap, "open_pcap", _fake_open_pcap):
+            _socket = _libpcap.L2pcapSocket()
+            _socket.close()
+        assert _opened_kwargs[-1]["snaplen"] == MTU
+        assert _opened_kwargs[-1]["buffer_size"] is None
+finally:
+    conf.use_pcap = _old_usepcap
+
+= libpcap - buffer size set through pcap_set_buffer_size, GH#4680
+~ libpcap
+
+from contextlib import ExitStack
+from unittest import mock
+
+_old_usepcap = conf.use_pcap
+conf.use_pcap = True
+
+from scapy.arch import libpcap as _libpcap
+
+try:
+    if not WINDOWS or conf.use_npcap:
+        from scapy.libs import winpcapy as _winpcapy
+        _patches = [
+            mock.patch.object(_winpcapy, "pcap_create",
+                              return_value=mock.MagicMock()),
+            mock.patch.object(_winpcapy, "pcap_set_immediate_mode",
+                              return_value=0),
+            mock.patch.object(_winpcapy, "pcap_set_snaplen", return_value=0),
+            mock.patch.object(_winpcapy, "pcap_set_promisc", return_value=0),
+            mock.patch.object(_winpcapy, "pcap_set_timeout", return_value=0),
+            mock.patch.object(_winpcapy, "pcap_activate", return_value=0),
+        ]
+        with ExitStack() as _stack:
+            for _patch in _patches:
+                _stack.enter_context(_patch)
+            _set_buffer = _stack.enter_context(
+                mock.patch.object(_winpcapy, "pcap_set_buffer_size",
+                                  return_value=0)
+            )
+            _libpcap.open_pcap(device=conf.iface)
+            assert not _set_buffer.called
+            _libpcap.open_pcap(device=conf.iface, buffer_size=1024)
+            assert _set_buffer.call_args[0][1] == 1024
+finally:
+    conf.use_pcap = _old_usepcap
+
 = Test layer filtering
 ~ filter
 
