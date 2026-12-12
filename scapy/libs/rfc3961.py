@@ -40,6 +40,7 @@ __all__ = [
 
 import abc
 import enum
+import hmac
 import math
 import os
 import struct
@@ -251,9 +252,10 @@ def _xorbytes(b1, b2):
 
 def _mac_equal(mac1, mac2):
     # type: (bytes, bytes) -> bool
-    # Constant-time comparison function.  (We can't use HMAC.verify
-    # since we use truncated macs.)
-    return all(x == y for x, y in zip(mac1, mac2))
+    # Constant-time comparison function. Callers truncate the computed mac
+    # themselves, so both sizes must match here: zip() stops at the shortest
+    # one, which makes any prefix of the expected mac compare equal.
+    return hmac.compare_digest(mac1, mac2)
 
 
 # https://doi.org/10.6028/NBS.FIPS.74 sect 3.6

@@ -51,6 +51,7 @@ from collections import namedtuple, deque
 from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 
+import hmac
 import os
 import re
 import socket
@@ -5553,12 +5554,16 @@ class KerberosSSP(SSP):
                 # 'encrypt' was not requested
                 Confounder = tok.root.CONFOUNDER
             # 5. Verify SGN_CKSUM
+            # RFC1964 sect 1.2.2.3 - "SGN_CKSUM [...] 8 bytes", so truncate
+            # the computed checksum like GSS_WrapEx does rather than hand a
+            # 16 byte HMAC-MD5 to verify_checksum.
             ToSign = _rfc1964pad(b"".join(x.data for x in msgs if x.sign))
-            Context.KrbSessionKey.verify_checksum(
+            sig = Context.KrbSessionKey.make_checksum(
                 keyusage=13,  # See errata
                 text=bytes(tok)[:8] + Confounder + ToSign,
-                cksum=tok.root.SGN_CKSUM,
-            )
+            )[:8]
+            if not hmac.compare_digest(sig, tok.root.SGN_CKSUM):
+                raise ValueError("ERROR: Checksums don't match")
             Context.RecvSeqNum += 1
             return msgs
         else:
