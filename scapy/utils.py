@@ -1107,7 +1107,17 @@ def tex_escape(x):
     # type: (str) -> str
     s = ""
     for c in x:
-        s += _TEX_TR.get(c, c)
+        if c in _TEX_TR:
+            s += _TEX_TR[c]
+        elif 0x20 <= ord(c) < 0x7f:
+            s += c
+        elif ord(c) <= 0xffff:
+            # PyX encodes TeX input as ASCII by default, so a raw
+            # non-ASCII or control character crashes pdfdump().
+            # Spell it out instead, e.g. \u0700.
+            s += "{\\tt\\char92}u%04x" % ord(c)
+        else:
+            s += "{\\tt\\char92}U%08x" % ord(c)
     return s
 
 
