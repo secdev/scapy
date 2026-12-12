@@ -1474,20 +1474,32 @@ def dce_rpc_endianness(pkt):
         return "!"
 
 
+def _ndr_length_adjust(pkt, length):
+    """Length of the blocks plus any payload stacked above the PDU.
+
+    Users may stack a block (e.g. IODReadReq) as payload instead of
+    passing it in ``blocks``; the NDR length fields must cover it too.
+    """
+    return length + len(pkt.payload)
+
+
 class NDRData(Packet):
     """Base NDRData to centralize some fields. It can't be instantiated"""
     fields_desc = [
         EField(
-            FieldLenField("args_length", None, fmt="I", length_of="blocks"),
+            FieldLenField("args_length", None, fmt="I", length_of="blocks",
+                         adjust=_ndr_length_adjust),
             endianness_from=dce_rpc_endianness),
         EField(
-            FieldLenField("max_count", None, fmt="I", length_of="blocks"),
+            FieldLenField("max_count", None, fmt="I", length_of="blocks",
+                         adjust=_ndr_length_adjust),
             endianness_from=dce_rpc_endianness),
         EField(
             IntField("offset", 0),
             endianness_from=dce_rpc_endianness),
         EField(
-            FieldLenField("actual_count", None, fmt="I", length_of="blocks"),
+            FieldLenField("actual_count", None, fmt="I", length_of="blocks",
+                         adjust=_ndr_length_adjust),
             endianness_from=dce_rpc_endianness),
         PacketListField("blocks", [], _guess_block_class,
                         length_from=lambda p: p.args_length)
@@ -1501,7 +1513,8 @@ class PNIOServiceReqPDU(Packet):
     """PNIO PDU for RPC Request"""
     fields_desc = [
         EField(
-            FieldLenField("args_max", None, fmt="I", length_of="blocks"),
+            FieldLenField("args_max", None, fmt="I", length_of="blocks",
+                         adjust=_ndr_length_adjust),
             endianness_from=dce_rpc_endianness),
         NDRData,
     ]
