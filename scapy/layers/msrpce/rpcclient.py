@@ -206,7 +206,11 @@ class DCERPC_Client(object):
                     smb_kwargs=smb_kwargs,
                 )
                 if endpoints:
-                    endpoint = endpoints[0].lstrip("\\pipe\\")
+                    endpoint = endpoints[0]
+                    # The endpoint mapper returns names such as \PIPE\lsass.
+                    # Remove that prefix (str.lstrip would remove characters).
+                    if endpoint.lower().startswith("\\pipe\\"):
+                        endpoint = endpoint[6:]
                 else:
                     return
 
