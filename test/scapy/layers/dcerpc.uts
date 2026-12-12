@@ -1099,3 +1099,25 @@ server.recv(
 
 assert DceRpc5BindNak in server.get_response()
 assert server.session.rpc_bind_interface is None
+
++ DCERPC_Client endpoint mapper results
+
+= DCERPC_Client.connect strips the \PIPE\ prefix from the endpoint mapper result
+
+from unittest import mock
+from scapy.layers.msrpce import rpcclient
+
+def _opened_pipe(epm_result):
+    client = DCERPC_Client(DCERPC_Transport.NCACN_NP, ndr64=False)
+    with mock.patch.object(rpcclient, "get_endpoint", return_value=[epm_result]), \
+            mock.patch.object(rpcclient.socket, "socket"), \
+            mock.patch.object(rpcclient.SMB_RPC_SOCKET, "from_tcpsock"), \
+            mock.patch.object(rpcclient, "DceRpcSocket"), \
+            mock.patch.object(DCERPC_Client, "open_smbpipe") as open_smbpipe:
+        client.connect("192.0.2.1", interface=find_dcerpc_interface("wkssvc"))
+    return open_smbpipe.call_args[0][0]
+
+assert _opened_pipe("\\PIPE\\lsass") == "lsass"
+assert _opened_pipe("\\pipe\\epmapper") == "epmapper"
+assert _opened_pipe("\\pipe\\efsrpc") == "efsrpc"
+assert _opened_pipe("netlogon") == "netlogon"
