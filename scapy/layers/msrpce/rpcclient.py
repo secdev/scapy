@@ -161,7 +161,7 @@ class DCERPC_Client(object):
         port: Optional[int] = None,
         interface=None,
         timeout=5,
-        smb_kwargs={},
+        smb_kwargs=None,
     ):
         """
         Initiate a connection.
@@ -174,6 +174,10 @@ class DCERPC_Client(object):
         :param port: (optional) the port to connect to. (useful for SMB)
         """
         self.sspcontext = None
+        if smb_kwargs is None:
+            smb_kwargs = {}
+        else:
+            smb_kwargs = smb_kwargs.copy()
         smb_kwargs.setdefault("HOST", host)
         if endpoint is None and interface is not None:
             # Figure out the endpoint using the endpoint mapper
