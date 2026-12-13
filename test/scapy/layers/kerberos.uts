@@ -1225,6 +1225,18 @@ assert t.ccache.primary_principal.name_type == 1
 assert len(list(t.iter_tickets())) == 1
 assert len(t.ccache.credentials) == 3
 
+= Ticketer++ - Real example - Convert CCache with host addresses to KRB_CRED
+
+t.ccache.credentials[0].addrs = [
+    CCAddress(addrtype=2, address=CCCountedOctetString(data=b"\x7f\x00\x00\x01"))
+]
+krbcred = t.ccache.toKRBCRED()
+enc_part = EncKrbCredPart(krbcred.encPart.cipher.val)
+assert len(enc_part.ticketInfo) == 1
+assert len(enc_part.ticketInfo[0].caddr) == 1
+assert enc_part.ticketInfo[0].caddr[0].addrType.val == 2
+assert enc_part.ticketInfo[0].caddr[0].address.val == b"\x7f\x00\x00\x01"
+
 = Ticketer++ - Real example - Test remove_krb
 
 t.remove_krb(0)
