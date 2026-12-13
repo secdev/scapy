@@ -132,12 +132,12 @@ class DCERPC_Client(object):
         self.dcesockargs["transport"] = self.transport
 
     @classmethod
-    def from_smblink(cls, smbcli, smb_kwargs={}, **kwargs):
+    def from_smblink(cls, smbcli, smb_kwargs=None, **kwargs):
         """
         Build a DCERPC_Client from a SMB_Client.smblink directly
         """
         client = DCERPC_Client(DCERPC_Transport.NCACN_NP, **kwargs)
-        sock = client.smbrpcsock = SMB_RPC_SOCKET(smbcli, **smb_kwargs)
+        sock = client.smbrpcsock = SMB_RPC_SOCKET(smbcli, **(smb_kwargs or {}))
         client.sock = DceRpcSocket(
             sock,
             DceRpc5,
@@ -797,7 +797,7 @@ class DCERPC_Client(object):
         interface: DceRpcInterface,
         port: Optional[int] = None,
         timeout: int = 5,
-        smb_kwargs={},
+        smb_kwargs=None,
     ):
         """
         Asks the Endpoint Mapper what address to use to connect to the interface,
@@ -974,7 +974,7 @@ def get_endpoint(
     ndrendian="little",
     verb=True,
     ssp=None,
-    smb_kwargs={},
+    smb_kwargs=None,
 ):
     """
     Call the endpoint mapper on a remote IP to find an interface
