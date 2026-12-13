@@ -1077,7 +1077,7 @@ assert strand(b"AC", b"BC") == b'@C'
 tex_escape("$#_") == "\\$\\#\\_"
 assert tex_escape("a\u0700b") == "a{\\tt\\char92}u0700b"
 assert tex_escape("\x01\x7f") == "{\\tt\\char92}u0001{\\tt\\char92}u007f"
-tex_escape("caf\xe9 \U0001f600").encode("ascii")
+tex_escape("na\xefve \U0001f600").encode("ascii")
 
 = Test colgen function
 f = colgen(range(3))
