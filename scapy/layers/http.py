@@ -1000,7 +1000,7 @@ class HTTP_Client(object):
             print(conf.color_theme.success("<< %s" % (resp and resp.summary())))
         return resp
 
-    def upgrade(self, resp, protocol=None):
+    def upgrade(self, resp, protocol=None, request=None):
         """Upgrade the connection using a 101 response.
 
         Must be called with the 101 response returned by ``request()``
@@ -1013,6 +1013,8 @@ class HTTP_Client(object):
             resp = client.request("http://127.0.0.1:8080/toto")
             client.upgrade(resp, WebSocket)
 
+        :param request: the request that was sent, needed by protocols that
+            check the server's handshake answer against it.
         """
         if self.upgraded:
             raise Scapy_Exception("The HTTP connection has already been upgraded")
@@ -1051,7 +1053,7 @@ class HTTP_Client(object):
         # Validate the response and prepare the new connection's state.
         if hasattr(protocol, "http_upgrade_response"):
             # The protocol checks the server's handshake response itself.
-            session = protocol.http_upgrade_response(response)
+            session = protocol.http_upgrade_response(response, request)
         else:
             # Protocols without handshake validation switch immediately.
             session = {}
@@ -1189,7 +1191,7 @@ class HTTP_Client(object):
             # Third case: connection upgrade. The connection is now locked
             # to this host, and sr1() no longer appends the HTTP layer.
             elif resp.Status_Code == b"101":
-                self.upgrade(resp)
+                self.upgrade(resp, request=req[HTTPRequest])
             break
         return resp
 
