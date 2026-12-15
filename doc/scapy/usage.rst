@@ -1367,12 +1367,12 @@ its ARP cache through a VLAN hopping attack.
 
 Classic ARP cache poisoning::
 
-    >>> send( Ether(dst=clientMAC)/ARP(op="who-has", psrc=gateway, pdst=client), 
+    >>> sendp( Ether(dst=clientMAC)/ARP(op="who-has", psrc=gateway, pdst=client), 
           inter=RandNum(10,40), loop=1 ) 
 
 ARP cache poisoning with double 802.1q encapsulation::
  
-    >>> send( Ether(dst=clientMAC)/Dot1Q(vlan=1)/Dot1Q(vlan=2) 
+    >>> sendp( Ether(dst=clientMAC)/Dot1Q(vlan=1)/Dot1Q(vlan=2) 
           /ARP(op="who-has", psrc=gateway, pdst=client),
           inter=RandNum(10,40), loop=1 )
 
