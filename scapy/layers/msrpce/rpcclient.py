@@ -206,7 +206,9 @@ class DCERPC_Client(object):
                     smb_kwargs=smb_kwargs,
                 )
                 if endpoints:
-                    endpoint = endpoints[0].lstrip("\\pipe\\")
+                    endpoint = endpoints[0]
+                    if endpoint.lower().startswith("\\pipe\\"):
+                        endpoint = endpoint[6:]
                 else:
                     return
 
