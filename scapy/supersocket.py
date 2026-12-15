@@ -523,6 +523,11 @@ class StreamSocket(SimpleSocket):
                 data = self.ins.recv(x, socket.MSG_PEEK)
             except ConnectionResetError:
                 raise EOFError
+            except BlockingIOError:
+                # On Windows, WSAEventSelect (see select_objects) leaves the
+                # socket non-blocking: wait until more bytes are available.
+                select([self.ins], [], [])
+                continue
             if data == b"":
                 # Let stream protocols finish messages delimited by EOF.
                 if self._buf:
