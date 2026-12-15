@@ -1018,14 +1018,14 @@ class _SHA1_96_AES256(_SimplifiedChecksum):
 
 
 class _HMACMD5(_ChecksumProfile):
-    macsize = 16
+    macsize = 8
 
     @classmethod
     def checksum(cls, key, keyusage, text):
         # type: (Key, int, bytes) -> bytes
         ksign = Hmac_MD5(key.key).digest(b"signaturekey\0")
         md5hash = Hash_MD5().digest(_RC4.usage_str(keyusage) + text)
-        return Hmac_MD5(ksign).digest(md5hash)
+        return Hmac_MD5(ksign).digest(md5hash)[:cls.macsize]
 
     @classmethod
     def verify(cls, key, keyusage, text, cksum):
