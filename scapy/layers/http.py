@@ -6,7 +6,7 @@
 # Copyright (C) 2019 Gabriel Potter <gabriel[]potter[]fr>
 
 """
-HTTP 1.0 layer.
+HTTP 1.1 layer.
 
 Load using::
 
@@ -51,12 +51,12 @@ You can also turn auto-chunking/dechunking off with::
 (Defaults to True)
 """
 
-# This file is a rewritten version of the former scapy_http plugin.
-# It was reimplemented for scapy 2.4.3+ using sessions, stream handling.
+# Original parsing of the HTTP packets was imporrted from the scapy_http plugin.
 # Original Authors : Steeve Barbeau, Luca Invernizzi
 
 import base64
 import datetime
+import functools
 import gzip
 import io
 import os
@@ -65,6 +65,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import threading
 import zlib
 
 from enum import Enum
@@ -83,6 +84,7 @@ from scapy.error import (
     Scapy_Exception,
 )
 from scapy.fields import StrField
+from scapy.fwdmachine import ForwardMachine
 from scapy.packet import Packet, bind_layers, bind_bottom_up, Raw
 from scapy.supersocket import StreamSocket, SSLStreamSocket
 from scapy.utils import get_temp_file, ContextManagerSubprocess
@@ -173,6 +175,10 @@ REQUEST_HEADERS = [
     "Proxy-Authorization",
     "Range",
     "Referer",
+    "Sec-WebSocket-Extensions",
+    "Sec-WebSocket-Key",
+    "Sec-WebSocket-Protocol",
+    "Sec-WebSocket-Version",
     "TE",
     "User-Agent",
 ]
@@ -222,6 +228,10 @@ RESPONSE_HEADERS = [
     "Proxy-Authenticate",
     "Public-Key-Pins",
     "Retry-After",
+    "Sec-WebSocket-Accept",
+    "Sec-WebSocket-Extensions",
+    "Sec-WebSocket-Protocol",
+    "Sec-WebSocket-Version",
     "Server",
     "Set-Cookie",
     "Strict-Transport-Security",
@@ -500,7 +510,13 @@ class _HTTPContent(Packet):
             # Get the field value
             val = self.getfieldval(f.name)
             if not val:
-                if f.name == "Content_Length" and "chunked" not in encodings:
+                if f.name == "Reason_Phrase":
+                    # End the status line even when its reason phrase is empty.
+                    val = b""
+                elif f.name == "Content_Length" and "chunked" not in encodings:
+                    # A protocol switch has no HTTP body to delimit.
+                    if isinstance(self, HTTPResponse) and self.Status_Code == b"101":
+                        continue
                     # Add Content-Length anyways
                     val = str(len(self.payload or b""))
                 elif f.name == "Date" and isinstance(self, HTTPResponse):
@@ -603,7 +619,9 @@ class HTTPRequest(_HTTPContent):
         """From the HTTP packet string, populate the scapy object"""
         first_line, body = _dissect_headers(self, s)
         try:
-            Method, Path, HTTPVersion = re.split(rb"\s+", first_line, maxsplit=2)
+            Method, Path, HTTPVersion = (
+                re.split(rb"\s+", first_line, maxsplit=2) + [None]
+            )[:3]
             self.setfieldval("Method", Method)
             self.setfieldval("Path", Path)
             self.setfieldval("Http_Version", HTTPVersion)
@@ -652,7 +670,9 @@ class HTTPResponse(_HTTPContent):
         """From the HTTP packet string, populate the scapy object"""
         first_line, body = _dissect_headers(self, s)
         try:
-            HTTPVersion, Status, Reason = re.split(rb"\s+", first_line, maxsplit=2)
+            HTTPVersion, Status, Reason = (
+                re.split(rb"\s+", first_line, maxsplit=2) + [b""]
+            )[:3]
             self.setfieldval("Http_Version", HTTPVersion)
             self.setfieldval("Status_Code", Status)
             self.setfieldval("Reason_Phrase", Reason)
@@ -720,6 +740,36 @@ class HTTP(Packet):
     # tcp_reassemble is used by TCPSession in session.py
     @classmethod
     def tcp_reassemble(cls, data, metadata, session):
+        # Wait for a complete response status line before selecting framing.
+        if b"HTTP/".startswith(data) or (
+            data.startswith(b"HTTP/") and b"\r\n" not in data
+        ):
+            return None
+
+        # CONNECT requests and 101 responses end at the header boundary; the
+        # following bytes belong to the tunnel or upgraded protocol.
+        if (
+            b"CONNECT ".startswith(data)
+            or data.startswith(b"CONNECT ")
+            or re.match(rb"^HTTP/\d\.\d 101(?:[ \r]|$)", data)
+        ):
+            end = data.find(b"\r\n\r\n")
+            if end < 0:
+                return None
+
+            # Preserve the following bytes for the next stream protocol.
+            end += 4
+            packet = cls(data[:end])
+            if data.startswith(b"CONNECT "):
+                session["simple_request"] = True
+            elif (packet.Upgrade or b"").lower() == b"h2c":
+                # Preserve the HTTP/2 payload dissection used by h2c clients.
+                return cls(data)
+            if len(data) > end:
+                packet /= conf.padding_layer(data[end:])
+            return packet
+
+        # Reassemble other messages using their HTTP body framing.
         detect_end = metadata.get("detect_end", None)
         is_unknown = metadata.get("detect_unknown", True)
         # General idea of the following is explained at
@@ -775,10 +825,9 @@ class HTTP(Packet):
                     # we want to continue assessing the data,
                     # to handle requests with a body (POST)
                     metadata["detect_unknown"] = True
-                    if (
-                        isinstance(http_packet.payload, cls.clsreq)
-                        and http_packet.Method in [b"HEAD", b"CONNECT"]
-                    ):
+                    if isinstance(
+                        http_packet.payload, cls.clsreq
+                    ) and http_packet.Method in [b"HEAD", b"CONNECT"]:
                         session["simple_request"] = True
                 elif is_response and (
                     http_packet.Status_Code == b"101"
@@ -847,7 +896,8 @@ class HTTP_AUTH_MECHS(Enum):
 
 class HTTP_Client(object):
     """
-    A basic HTTP client
+    A HTTP client that supports protocol switching, e.g. to WebSocket
+    or h2c through ``upgrade()``.
 
     :param mech: one of HTTP_AUTH_MECHS
     :param ssl: whether to use HTTPS or not
@@ -875,6 +925,7 @@ class HTTP_Client(object):
         self.no_check_certificate = no_check_certificate
         self.no_chan_bindings = no_chan_bindings
         self.chan_bindings = GSS_C_NO_CHANNEL_BINDINGS
+        self.upgraded = False
 
     def _connect_or_reuse(self, host, port=None, tls=False, timeout=5):
         # Get the port
@@ -883,6 +934,13 @@ class HTTP_Client(object):
         # If the current socket matches, keep it.
         if self._sockinfo == (host, port, tls):
             return
+        # An upgraded connection is locked to its current host,
+        # until it gets closed.
+        if self.upgraded and self._sockinfo and self._sockinfo[0] != host:
+            raise Scapy_Exception(
+                "Connection to %s was upgraded. Close it before "
+                "connecting to another host." % self._sockinfo[0]
+            )
         # A new socket is needed
         if self._sockinfo:
             self.close()
@@ -931,13 +989,76 @@ class HTTP_Client(object):
     def sr1(self, req, **kwargs):
         if self.verb:
             print(conf.color_theme.opening(">> %s" % req.summary()))
+        if not self.upgraded:
+            req = HTTP() / req
         resp = self.sock.sr1(
-            HTTP() / req,
+            req,
             verbose=0,
             **kwargs,
         )
         if self.verb:
             print(conf.color_theme.success("<< %s" % (resp and resp.summary())))
+        return resp
+
+    def upgrade(self, resp, protocol=None):
+        """Upgrade the connection using a 101 response.
+
+        Must be called with the 101 response returned by ``request()``
+        or ``sr1()``, after an upgrade request was sent. The protocol
+        to upgrade to is deduced from the ``Upgrade`` response header,
+        unless specified.
+
+        .. code-block:: python
+
+            resp = client.request("http://127.0.0.1:8080/toto")
+            client.upgrade(resp, WebSocket)
+
+        """
+        if self.upgraded:
+            raise Scapy_Exception("The HTTP connection has already been upgraded")
+
+        # Handle non-101 responses without altering the connection.
+        if resp is None:
+            return resp
+        # sr1() returns the HTTP wrapper around the response layer.
+        response = resp[HTTPResponse] if HTTPResponse in resp else resp
+        if response.Status_Code != b"101":
+            return resp
+
+        if protocol is None:
+            # Deduce the protocol from the Upgrade response header.
+            # Only WebSocket and h2c upgrades are currently supported.
+            protocols = set(
+                token.strip().lower()
+                for token in (response.Upgrade or b"").split(b",")
+                if token.strip()
+            )
+            if b"websocket" in protocols:
+                from scapy.contrib.websocket import WebSocket
+
+                protocol = WebSocket
+            elif b"h2c" in protocols:
+                from scapy.contrib.http2 import H2Frame
+
+                protocol = H2Frame
+        if protocol is None:
+            warning(
+                "Cannot upgrade to %s. Please pass a protocol class to "
+                "upgrade()." % plain_str(response.Upgrade)
+            )
+            return resp
+
+        # Validate the response and prepare the new connection's state.
+        if hasattr(protocol, "http_upgrade_response"):
+            # The protocol checks the server's handshake response itself.
+            session = protocol.http_upgrade_response(response)
+        else:
+            # Protocols without handshake validation switch immediately.
+            session = {}
+
+        # Retain queued bytes while replacing the HTTP reassembly state.
+        self.sock.set_proto(protocol, session)
+        self.upgraded = True
         return resp
 
     def request(
@@ -1065,6 +1186,10 @@ class HTTP_Client(object):
                     follow_redirects=follow_redirects,
                     **headers,
                 )
+            # Third case: connection upgrade. The connection is now locked
+            # to this host, and sr1() no longer appends the HTTP layer.
+            elif resp.Status_Code == b"101":
+                self.upgrade(resp)
             break
         return resp
 
@@ -1072,6 +1197,9 @@ class HTTP_Client(object):
         if self.verb:
             print("X Connection to server closed\n")
         self.sock.close()
+        # A closed connection returns to its initial state
+        self._sockinfo = None
+        self.upgraded = False
 
 
 def http_request(
@@ -1164,6 +1292,7 @@ class HTTP_Server(Automaton):
             raise ValueError(
                 "HTTP_Server cannot be started directly ! Use HTTP_Server.spawn"
             )
+        self.upgraded = False
         self.ssp = ssp
         self.authmethod = mech.value
         self.sspcontext = None
@@ -1197,7 +1326,32 @@ class HTTP_Server(Automaton):
         Automaton.__init__(self, *args, **kwargs)
 
     def send(self, resp):
-        self.sock.send(HTTP() / resp)
+        # The upgrade response still needs HTTP framing after the parser switches.
+        if not self.upgraded or isinstance(resp, HTTPResponse):
+            resp = HTTP() / resp
+        self.sock.send(resp)
+
+    def upgrade(self, pkt, protocol):
+        """Upgrade the connection from an ``answer()`` handler.
+
+        .. code-block:: python
+
+            if pkt.Path == b"/toto":
+                return self.upgrade(pkt, WebSocket)
+
+        For h2c, use ``self.upgrade(pkt, H2Frame)``.
+        """
+        # Prepare the response before changing the connection's parser.
+        if self.upgraded:
+            raise ValueError("The HTTP connection has already been upgraded")
+        response, session = protocol.http_upgrade_request(pkt)
+        if response.Status_Code != b"101":
+            return response
+
+        # Retain queued bytes while replacing the HTTP reassembly state.
+        self.sock.set_proto(protocol, session)
+        self.upgraded = True
+        return response
 
     def vprint(self, s=""):
         """
@@ -1321,10 +1475,7 @@ class HTTP_Server(Automaton):
 
     def _ask_authorization(self, proxy, data):
         # Append authmethod
-        data = (
-            self.authmethod.encode()
-            + ((b" " + data) if data else b"")
-        )
+        data = self.authmethod.encode() + ((b" " + data) if data else b"")
         if proxy:
             self.send(
                 HTTPResponse(
@@ -1382,7 +1533,7 @@ class HTTP_Server(Automaton):
 
     @ATMT.receive_condition(SERVE)
     def new_request(self, pkt):
-        if self.mech == HTTP_AUTH_MECHS.BASIC:
+        if not self.upgraded and self.mech == HTTP_AUTH_MECHS.BASIC:
             raise self.AUTH(pkt)
         raise self.SERVE(pkt)
 
@@ -1459,3 +1610,217 @@ class HTTPS_Server(HTTP_Server):
             *args,
             **kwargs,
         )
+
+
+class HTTPProxy(ForwardMachine):
+    """Explicit HTTP proxy with optional TLS interception for CONNECT.
+
+    Example::
+
+        class MyProxy(HTTPProxy):
+            def http_filter_tls_intercept(self, hostname):
+                return hostname.endswith(".example.com")
+
+            def http_xfrmcs(self, pkt, ctx):
+                print("Client:", pkt.summary())
+                raise self.FORWARD()
+
+            def http_xfrmsc(self, pkt, ctx):
+                print("Server:", pkt.summary())
+                raise self.FORWARD()
+
+        MyProxy(
+            port=8080,
+            tls=True,
+            rootcrtfile="ca-cert.pem",
+            rootkeyfile="ca-key.pem",
+        ).run()
+
+    :param port: listening port
+    :param tls: intercept TLS inside CONNECT tunnels
+    :param kwargs: additional ForwardMachine options
+    """
+
+    def __init__(self, port, tls=False, **kwargs):
+        # Configure forwarding for HTTP messages on the plaintext proxy socket.
+        super().__init__(
+            mode=ForwardMachine.MODE.SERVER,
+            port=port,
+            cls=HTTP,
+            tls=tls,
+            **kwargs,
+        )
+
+        # The initial proxy request is plaintext even when the tunnel uses TLS.
+        self.sockcls = StreamSocket
+
+    def http_proxy_send_response(
+        self, sock, status, reason, established=None, message=None
+    ):
+        """Send a proxy-generated HTTP response."""
+        # Error responses close the connection; CONNECT success starts a tunnel.
+        response = HTTP() / HTTPResponse(
+            Status_Code=status,
+            Reason_Phrase=reason,
+            Connection=b"close" if established is None else None,
+            Content_Type=b"text/plain; charset=utf-8" if message is not None else None,
+        )
+        if message is not None:
+            response /= message.encode("utf-8", errors="replace")
+        payload = bytes(response)
+
+        # RFC9110 sect 8.6 - "MUST NOT send a Content-Length [...]"
+        if established is not None:
+            payload = payload.replace(b"Content-Length: 0\r\n", b"")
+
+        # Record success only after the complete response has been written.
+        sock.sendall(payload)
+        if established is not None:
+            established.set()
+
+    def http_xfrmcs(self, pkt, ctx):
+        """Handle client-to-server traffic."""
+        raise self.FORWARD()
+
+    def http_filter_tls_intercept(self, hostname):
+        """Return whether to intercept TLS for a CONNECT hostname."""
+        return self.tls
+
+    def http_xfrmsc(self, pkt, ctx):
+        """Handle server-to-client traffic."""
+        raise self.FORWARD()
+
+    def xfrmcs(self, pkt, ctx):
+        # A plain proxy connection serves one request, so destinations cannot
+        # accidentally be reused for a later request to a different host.
+        if not ctx.tls and ctx.cls is HTTP and HTTPRequest in pkt:
+            if getattr(ctx, "http_proxy_sent", False):
+                raise RuntimeError("HTTP proxy connection already has a request")
+            ctx.http_proxy_sent = True
+
+            # Forward origin-form requests and remove proxy-only headers.
+            request = pkt[HTTPRequest]
+            target = urlsplit(request.Path.decode("ascii"))
+            request.Host = target.netloc.encode("ascii")
+            request.Path = (target.path or "/").encode("ascii")
+            if target.query:
+                request.Path += b"?" + target.query.encode("ascii")
+            if (request.Upgrade or b"").lower() != b"websocket":
+                request.Connection = b"close"
+            request.Proxy_Connection = None
+            request.Proxy_Authorization = None
+
+        # Only switch parsers when the user elects to forward an upgrade.
+        try:
+            self.http_xfrmcs(pkt, ctx)
+        except (self.FORWARD, self.FORWARD_REPLACE) as ex:
+            forwarded = ex.data if isinstance(ex, self.FORWARD_REPLACE) else pkt
+            if isinstance(forwarded, Packet) and HTTPRequest in forwarded:
+                request = forwarded[HTTPRequest]
+                if (
+                    request.Method == b"GET"
+                    and (request.Upgrade or b"").lower() == b"websocket"
+                    and request.Sec_WebSocket_Key
+                ):
+                    # Avoid a circular import while loading WebSocket.
+                    from scapy.contrib.websocket import WebSocket
+
+                    # Share the handshake and extension state across both sockets.
+                    session = {
+                        "handshake-state": (
+                            WebSocket.HandshakeState.WAITING_FOR_RESPONSE
+                        ),
+                        "handshake-key": request.Sec_WebSocket_Key,
+                    }
+                    ctx.client_socket.set_proto(WebSocket, session)
+                    ctx.server_socket.set_proto(WebSocket)
+            raise
+
+    def xfrmsc(self, pkt, ctx):
+        # Delegate server-to-client traffic to the proxy-specific hook.
+        self.http_xfrmsc(pkt, ctx)
+
+    def handler(self, sock, addr, dest):
+        # Reassemble the first request without consuming bytes after CONNECT.
+        established = threading.Event()
+        try:
+            proxy_socket = self.sockcls(sock, HTTP)
+            initial_packet = proxy_socket.recv(self.MTU)
+            if not initial_packet or HTTPRequest not in initial_packet:
+                raise ValueError("invalid HTTP request")
+            request = initial_packet[HTTPRequest]
+
+            # CONNECT uses authority form; other proxy requests use absolute form.
+            tunnel = request.Method == b"CONNECT"
+            target = urlsplit(("//" if tunnel else "") + request.Path.decode("ascii"))
+            if not target.hostname or target.username or target.password:
+                raise ValueError("invalid proxy destination")
+            if not tunnel and target.scheme.lower() != "http":
+                raise ValueError("unsupported proxy scheme")
+            if target.fragment:
+                raise ValueError("invalid proxy destination")
+            if tunnel and (target.port is None or target.path or target.query):
+                raise ValueError("invalid CONNECT destination")
+            dest = (target.hostname, target.port if target.port is not None else 80)
+            if not 0 < dest[1] < 65536:
+                raise ValueError("invalid proxy port")
+
+            # Select interception independently for each CONNECT destination.
+            intercept_tls = tunnel and self.http_filter_tls_intercept(dest[0])
+
+            # Match the upstream socket family to the resolved destination.
+            upstream_dest = self.destalias(dest)
+            addresses = socket.getaddrinfo(
+                upstream_dest[0],
+                upstream_dest[1],
+                0,
+                socket.SOCK_STREAM,
+            )
+            families = [entry[0] for entry in addresses]
+            remote_af = self.remote_af if self.remote_af in families else families[0]
+
+            # Relay the parsed request or switch to the CONNECT tunnel.
+            sock.settimeout(None)
+            super().handler(
+                sock,
+                addr,
+                dest,
+                tls=intercept_tls,
+                cls=HTTP if not tunnel or intercept_tls else conf.raw_layer,
+                remote_af=remote_af,
+                initial_packet=None if tunnel else initial_packet,
+                on_connect=(
+                    functools.partial(
+                        self.http_proxy_send_response,
+                        sock,
+                        b"200",
+                        b"Connection Established",
+                        established,
+                    )
+                    if tunnel
+                    else None
+                ),
+            )
+        except ValueError as ex:
+            # Reject malformed requests before beginning a tunnel.
+            try:
+                if not established.is_set():
+                    self.http_proxy_send_response(
+                        sock,
+                        b"400",
+                        b"Bad Request",
+                        message=str(ex),
+                    )
+            except OSError as ex:
+                log_runtime.debug("HTTP proxy could not send an error: %s", ex)
+            finally:
+                sock.close()
+        except (OSError, EOFError):
+            # Report upstream failures only while HTTP framing is still active.
+            try:
+                if not established.is_set():
+                    self.http_proxy_send_response(sock, b"502", b"Bad Gateway")
+            except OSError as ex:
+                # The client may have disconnected before the error response.
+                log_runtime.debug("HTTP proxy could not send an error: %s", ex)
+            sock.close()

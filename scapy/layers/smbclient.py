@@ -609,7 +609,7 @@ class SMB_Client(Automaton):
                         if pkt.SessionFlags.ENCRYPT_DATA or self.REQUIRE_ENCRYPTION:
                             self.session.EncryptData = True
                             self.session.SigningRequired = False
-                raise self.AUTHENTICATED(pkt.SecurityBlob)
+                raise self.AUTHENTICATED(pkt.SecurityBlob, pkt)
             else:
                 if SMB2_Header in pkt:
                     # If required, compute sessions
@@ -637,7 +637,7 @@ class SMB_Client(Automaton):
         self.smb_sock_ready.set()
 
     @ATMT.state()
-    def AUTHENTICATED(self, ssp_blob=None):
+    def AUTHENTICATED(self, ssp_blob=None, pkt=None):
         self.session.sspcontext, _, status = self.session.ssp.GSS_Init_sec_context(
             self.session.sspcontext,
             input_token=ssp_blob,
@@ -649,6 +649,28 @@ class SMB_Client(Automaton):
             )
         # Authentication was successful
         self.session.computeSMBSessionKeys(IsClient=True)
+
+        # [MS-SMB2] sect 3.2.5.3.1 / 3.2.5.1.3 - the final SESSION_SETUP response
+        # is signed with the new session keys, which protects its SessionFlags.
+        # "If Connection.Dialect is "3.1.1", and if SMB2_FLAGS_SIGNED is not set
+        # [...] the client MUST return an error"
+        if (
+            pkt is not None
+            and SMB2_Session_Setup_Response in pkt
+            and not self.session.IsGuest
+            and (self.session.Dialect >= 0x0311 or self.session.SigningRequired)
+        ):
+            try:
+                pkt[SMB2_Header].verify(
+                    self.session.Dialect,
+                    self.session.SigningKey,
+                    # SMB 3.1.1 parameters:
+                    SigningAlgorithmId=self.session.SigningAlgorithmId,
+                    IsClient=False,
+                )
+            except Scapy_Exception:
+                self.ErrorStatus = "Invalid SESSION_SETUP response signature"
+                raise self.AUTH_FAILED()
 
     # DEV: add a condition on AUTHENTICATED with prio=0
 

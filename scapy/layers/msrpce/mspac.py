@@ -619,6 +619,10 @@ class _CLAIMSClaimSet(_NDRConfField, NDRSerializeType1PacketLenField):
             return ndr_deserialize1(s, CLAIMS_SET, ptr_pack=True)
         else:
             # TODO: There are 3 funky compression formats... see sect 2.2.18.4
+            log_runtime.warning(
+                "Compressed claims are not supported, please raise an issue !! "
+                "(I've never seen them used anywhere..)"
+            )
             return NDRConformantString(value=s)
 
     def i2m(self, pkt, val):
@@ -671,7 +675,7 @@ if IntEnum != object:
     _PACTYPES[0xD] = PAC_CLIENT_CLAIMS_INFO
 
 
-# sect 2.12 - NDR PACKETS
+# sect 2.12 - PAC_DEVICE_INFO
 
 
 class DOMAIN_GROUP_MEMBERSHIP(NDRPacket):
@@ -729,6 +733,18 @@ class PAC_DEVICE_INFO(NDRPacket):
 
 
 _PACTYPES[0xE] = PAC_DEVICE_INFO
+
+# sect 2.13 - PAC_DEVICE_CLAIMS_INFO
+
+
+class PAC_DEVICE_CLAIMS_INFO(NDRPacket):
+    ALIGNMENT = (4, 8)
+    fields_desc = [
+        NDRFullEmbPointerField(
+            NDRPacketField("Claims", CLAIMS_SET_METADATA(), CLAIMS_SET_METADATA)
+        )
+    ]
+
 
 # sect 2.14 - PAC_ATTRIBUTES_INFO
 

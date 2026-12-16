@@ -3,7 +3,7 @@
 # See https://scapy.net/ for more information
 # Copyright (c) 2013, Marc Horowitz
 # Copyright (C) 2013, Massachusetts Institute of Technology
-# Copyright (C) 2022-2024, Gabriel Potter and the secdev/scapy community
+# Copyright (C) 2022-2026, Gabriel Potter and the secdev/scapy community
 
 """
 Implementation of cryptographic functions for Kerberos 5
@@ -253,7 +253,7 @@ def _mac_equal(mac1, mac2):
     # type: (bytes, bytes) -> bool
     # Constant-time comparison function.  (We can't use HMAC.verify
     # since we use truncated macs.)
-    return all(x == y for x, y in zip(mac1, mac2))
+    return len(mac1) == len(mac2) and all(x == y for x, y in zip(mac1, mac2))
 
 
 # https://doi.org/10.6028/NBS.FIPS.74 sect 3.6
@@ -1018,14 +1018,14 @@ class _SHA1_96_AES256(_SimplifiedChecksum):
 
 
 class _HMACMD5(_ChecksumProfile):
-    macsize = 16
+    macsize = 8
 
     @classmethod
     def checksum(cls, key, keyusage, text):
         # type: (Key, int, bytes) -> bytes
         ksign = Hmac_MD5(key.key).digest(b"signaturekey\0")
         md5hash = Hash_MD5().digest(_RC4.usage_str(keyusage) + text)
-        return Hmac_MD5(ksign).digest(md5hash)
+        return Hmac_MD5(ksign).digest(md5hash)[:cls.macsize]
 
     @classmethod
     def verify(cls, key, keyusage, text, cksum):

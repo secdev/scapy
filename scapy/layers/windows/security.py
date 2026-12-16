@@ -141,7 +141,6 @@ WELL_KNOWN_SIDS = {
     "S-1-3-4": "Owner Rights",
     "S-1-4": "Non-unique Authority",
     "S-1-5": "NT Authority",
-    "S-1-5-80-0": "All Services",
     # NT well-known SIDs
     "S-1-5-1": "Dialup",
     "S-1-5-113": "Local account",
