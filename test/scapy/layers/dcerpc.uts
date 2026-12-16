@@ -1099,3 +1099,27 @@ server.recv(
 
 assert DceRpc5BindNak in server.get_response()
 assert server.session.rpc_bind_interface is None
+
+= Security - A request with no stub data still has its signature verified
+
+def dcerpc_signed_session(IsAcceptor):
+    ssp = KerberosSSP()
+    ctx = KerberosSSP.CONTEXT(IsAcceptor=IsAcceptor, req_flags=0)
+    ctx.KrbSessionKey = Key(
+        EncryptionType.AES128_CTS_HMAC_SHA1_96,
+        key=bytes.fromhex("3705D96080C17728A0E800EAB6E0D23C"),
+    )
+    session = DceRpcSession(auth_level=RPC_C_AUTHN_LEVEL.PKT_INTEGRITY, ssp=ssp)
+    session.sspcontext = ctx
+    return session
+
+# Sign a request that carries no stub data, then flip a bit of its token
+pkt = dcerpc_signed_session(False).out_pkt(DceRpc5(call_id=1) / DceRpc5Request(opnum=7))[0]
+data = bytes(pkt)
+data = data[:-1] + bytes([data[-1] ^ 0xFF])
+
+try:
+    dcerpc_signed_session(True).in_pkt(DceRpc5(data))
+    assert False, "A forged signature was accepted !"
+except ValueError as ex:
+    assert "Checksums don't match" in str(ex)
