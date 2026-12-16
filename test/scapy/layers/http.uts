@@ -593,6 +593,7 @@ except Scapy_Exception:
 finally:
     client.endpoints[1].close()
     client.sock.close()
+
 assert not client.upgraded
 
 
