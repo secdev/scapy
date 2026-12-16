@@ -65,6 +65,12 @@ if TYPE_CHECKING:
     from scapy.supersocket import SuperSocket  # noqa: F401
     import scapy.asn1.asn1
     import scapy.asn1.mib
+    import scapy.dadict
+    import scapy.data
+    import scapy.interfaces
+    import scapy.layers.l2
+    import scapy.route
+    import scapy.route6
 
 ############
 #  Config  #
