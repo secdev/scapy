@@ -926,6 +926,7 @@ class HTTP_Client(object):
         self.no_chan_bindings = no_chan_bindings
         self.chan_bindings = GSS_C_NO_CHANNEL_BINDINGS
         self.upgraded = False
+        self.last_request = None
 
     def _connect_or_reuse(self, host, port=None, tls=False, timeout=5):
         # Get the port
@@ -991,6 +992,10 @@ class HTTP_Client(object):
             print(conf.color_theme.opening(">> %s" % req.summary()))
         if not self.upgraded:
             req = HTTP() / req
+        # Remember the request: upgrade() checks the server's handshake answer
+        # against the values it carried, e.g. Sec-WebSocket-Key.
+        if HTTPRequest in req:
+            self.last_request = req[HTTPRequest]
         resp = self.sock.sr1(
             req,
             verbose=0,
@@ -1013,11 +1018,16 @@ class HTTP_Client(object):
             resp = client.request("http://127.0.0.1:8080/toto")
             client.upgrade(resp, WebSocket)
 
-        :param request: the request that was sent, needed by protocols that
-            check the server's handshake answer against it.
+        :param request: the opening handshake that was sent. It defaults to
+            the last request sent through ``sr1()``, and is only needed when
+            the request was written to the socket directly.
         """
         if self.upgraded:
             raise Scapy_Exception("The HTTP connection has already been upgraded")
+
+        # Fall back on the request sent through sr1(), which covers request().
+        if request is None:
+            request = self.last_request
 
         # Handle non-101 responses without altering the connection.
         if resp is None:
@@ -1191,7 +1201,7 @@ class HTTP_Client(object):
             # Third case: connection upgrade. The connection is now locked
             # to this host, and sr1() no longer appends the HTTP layer.
             elif resp.Status_Code == b"101":
-                self.upgrade(resp, request=req[HTTPRequest])
+                self.upgrade(resp)
             break
         return resp
 

@@ -554,47 +554,36 @@ import socket
 
 from scapy.contrib.websocket import WebSocket
 from scapy.error import Scapy_Exception
-from scapy.layers.http import HTTP, HTTP_Client, HTTPResponse
+from scapy.layers.http import HTTP, HTTP_Client, HTTPRequest, HTTPResponse
 from scapy.supersocket import StreamSocket
 
-class _UpgradeClient(HTTP_Client):
-    def __init__(self, accept):
-        super().__init__(verb=False)
-        self.endpoints = socket.socketpair()
-        self.sock = StreamSocket(self.endpoints[0], HTTP)
-        self.accept = accept
-    def _connect_or_reuse(self, host, port=None, tls=False, timeout=5):
-        self._sockinfo = (host, port, tls)
-    def sr1(self, req, **kwargs):
-        return HTTPResponse(
-            Status_Code=b"101",
-            Upgrade=b"websocket",
-            Connection=b"Upgrade",
-            Sec_WebSocket_Accept=self.accept,
-        )
-
-# RFC6455 sect 1.3 - the key and accept value of the example handshake.
-key = b"dGhlIHNhbXBsZSBub25jZQ=="
-client = _UpgradeClient(b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
-try:
-    client.request("http://example.test:80/chat", Sec_WebSocket_Key=key)
-    assert client.upgraded
-finally:
-    client.endpoints[1].close()
-    client.sock.close()
-
-# A server that never saw the key cannot compute the accept value.
-client = _UpgradeClient(b"s3pPLMBiTxaQ9kYGzzhZRbK+xOp=")
-try:
-    client.request("http://example.test:80/chat", Sec_WebSocket_Key=key)
-    assert False
-except Scapy_Exception:
-    pass
-finally:
-    client.endpoints[1].close()
-    client.sock.close()
-
-assert not client.upgraded
+# RFC6455 sect 1.3 - the key of the example handshake, and the accept value
+# it must produce. A server that never saw the key cannot compute that value,
+# so the client must refuse to switch to WebSocket framing.
+ws_key = b"dGhlIHNhbXBsZSBub25jZQ=="
+for ws_accept, ws_upgraded in [
+    (b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", True),
+    (b"s3pPLMBiTxaQ9kYGzzhZRbK+xOp=", False),
+]:
+    ws_sock, ws_peer = socket.socketpair()
+    ws_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(ws_sock, HTTP)
+    ws_peer.sendall(
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+        b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + ws_accept + b"\r\n\r\n"
+    )
+    try:
+        resp = client.sr1(HTTPRequest(Path="/chat", Host="localhost", Upgrade="websocket", Connection="Upgrade", Sec_WebSocket_Key=ws_key, Sec_WebSocket_Version="13"), timeout=3)
+        assert resp[HTTPResponse].Status_Code == b"101"
+        try:
+            client.upgrade(resp, WebSocket)
+        except Scapy_Exception:
+            pass
+        assert client.upgraded == ws_upgraded
+    finally:
+        ws_peer.close()
+        client.sock.close()
 
 
 = HTTP - HTTP_Server with native python client without auth
