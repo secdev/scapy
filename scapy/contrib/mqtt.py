@@ -114,23 +114,37 @@ class MQTT(Packet):
 
     @classmethod
     def tcp_reassemble(cls, data, metadata, *args, **kwargs):
+        # A packet is one control byte, then the remaining length, then that
+        # many bytes of payload. The remaining length is a variable byte
+        # integer: seven bits of value per byte, least significant byte first,
+        # and the high bit is set on every byte except the last.
         if len(data) < 2:
+            # Not even the first length byte has arrived yet.
             return None
-        rem_len = 0
-        for offset, curbyte in enumerate(data[1:5]):
-            rem_len += (curbyte & 0x7F) * (128 ** offset)
+
+        remaining_length = 0
+        for length_bytes, curbyte in enumerate(data[1:5], start=1):
+            # Take the low seven bits, place them above the bits read so far.
+            remaining_length |= (curbyte & 0x7F) << (7 * (length_bytes - 1))
             if curbyte & 0x80 == 0:
-                total_len = offset + 2 + rem_len
+                # Control byte, the length bytes, then the payload.
+                packet_len = length_bytes + 1 + remaining_length
                 break
         else:
+            # Four length bytes and every one of them asked for another: the
+            # length is not a valid MQTT one.
             if len(data) < 5:
                 return None
             return conf.raw_layer(data)
-        if len(data) < total_len:
-            metadata["tcp_min_len"] = total_len
+
+        if len(data) < packet_len:
+            # Hold the segment until the rest of the packet arrives.
+            metadata["tcp_min_len"] = packet_len
             return None
-        if len(data) > total_len:
-            return cls(data[:total_len]) / conf.padding_layer(data[total_len:])
+        if len(data) > packet_len:
+            # This segment carries the start of the next packet as well.
+            return cls(data[:packet_len]) / conf.padding_layer(
+                data[packet_len:])
         return cls(data)
 
 
