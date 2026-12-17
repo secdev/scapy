@@ -1365,6 +1365,29 @@ raw_data = bytes(outer)
 outer2 = Outer(raw_data)
 assert outer2.label.val == "outer"
 
+= CBORF_PACKET strips a Padding payload from the nested packet
+from scapy.cbor.cborfields import CBORF_MAP, CBORF_INTEGER, CBORF_PACKET
+from scapy.cborpacket import CBOR_Packet
+from scapy.packet import Raw, Padding, conf
+
+class InnerPad(CBOR_Packet):
+    CBOR_root = CBORF_MAP(CBORF_INTEGER("a", 0))
+    def guess_payload_class(self, payload):
+        # treat excess bytes as padding, as CBOR packets do
+        return conf.padding_layer
+
+class OuterPad(CBOR_Packet):
+    CBOR_root = CBORF_MAP(CBORF_PACKET("inner", None, InnerPad))
+
+# inner map has one excess byte (0xf6), the outer packet one more (0x00)
+outer = OuterPad(bytes.fromhex("a165696e6e6572a1616101f600"))
+# the Padding is stripped from the nested packet ...
+assert outer.inner.getlayer(Padding) is None
+assert outer.inner.getlayer(Raw, _subclass=True) is None
+assert bytes(outer.inner) == bytes.fromhex("a1616101")
+# ... and its bytes are handed back to the enclosing layer
+assert bytes(outer.payload) == bytes.fromhex("f600")
+
 + CBORF_SEMANTIC_TAG
 
 = CBORF_SEMANTIC_TAG encode with inner integer

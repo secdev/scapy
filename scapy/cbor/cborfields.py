@@ -153,7 +153,9 @@ class CBORF_field(CBORF_element, Generic[_I, _A]):
             c = cls(s, _underlayer=_underlayer)
         except CBORF_badsequence:
             c = packet.Raw(s, _underlayer=_underlayer)  # type: ignore
-        cpad = c.getlayer(packet.Raw)
+        # Padding is a subclass of Raw: match subclasses so that a trailing
+        # Padding payload is stripped as well (see issue #5081).
+        cpad = c.getlayer(packet.Raw, _subclass=True)
         s = b""
         if cpad is not None:
             s = cpad.load
