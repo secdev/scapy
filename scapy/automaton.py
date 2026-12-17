@@ -95,6 +95,7 @@ def select_objects(inputs, remain):
     events = []
     events_to_inputs = []
     created = []
+    socket_timeouts = []
     results = set()
     try:
         for i in inputs:
@@ -111,6 +112,18 @@ def select_objects(inputs, remain):
                 # Native socket.socket object. We would normally use select.select.
                 evt = ctypes.windll.ws2_32.WSACreateEvent()
                 created.append(evt)
+                sock = i if isinstance(i, socket.socket) else getattr(
+                    i, "ins", None
+                )
+                if not isinstance(sock, socket.socket):
+                    sock = getattr(i, "rd", None)
+                if not isinstance(sock, socket.socket):
+                    sock = getattr(i, "fd", None)
+                timeout = (
+                    sock.gettimeout()
+                    if isinstance(sock, socket.socket)
+                    else None
+                )
                 res = ctypes.windll.ws2_32.WSAEventSelect(
                     ctypes.c_void_p(fno),
                     evt,
@@ -119,6 +132,8 @@ def select_objects(inputs, remain):
                 if res == 0:
                     # Was a socket
                     event = evt
+                    if isinstance(sock, socket.socket):
+                        socket_timeouts.append((fno, sock, timeout))
                 else:
                     # Fallback to normal event
                     event = fno
@@ -163,9 +178,21 @@ def select_objects(inputs, remain):
                         if res == 0:
                             results.add(events_to_inputs[i])
     finally:
-        # Cleanup created events, if any
-        for evt in created:
-            ctypes.windll.ws2_32.WSACloseEvent(evt)
+        try:
+            # WSAEventSelect forces sockets into non-blocking mode.
+            for fno, sock, timeout in socket_timeouts:
+                res = ctypes.windll.ws2_32.WSAEventSelect(
+                    ctypes.c_void_p(fno),
+                    None,
+                    0
+                )
+                if res != 0:
+                    raise ctypes.WinError()
+                sock.settimeout(timeout)
+        finally:
+            # Cleanup created events, if any
+            for evt in created:
+                ctypes.windll.ws2_32.WSACloseEvent(evt)
     return list(results)
 
 
