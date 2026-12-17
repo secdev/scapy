@@ -1,0 +1,189 @@
+% DNP3 tests
+
++ Syntax check
+
+= Import the dnp3 layer
+import struct
+load_contrib("scada.dnp3")
+
++ CRC
+
+= CRC-16/DNP check value
+assert CRC_16_DNP(b"123456789") == 0xEA82
+
+= CRC of a link header
+assert CRC_16_DNP(bytes.fromhex("056414c40a000100")) == 0xED8F
+
+= Block CRCs are added every 16 bytes
+data = bytes(range(40))
+out = dnp3_add_block_crcs(data)
+assert len(out) == 40 + 3 * 2
+assert out[16:18] == struct.pack("<H", CRC_16_DNP(data[:16]))
+assert out[34:36] == struct.pack("<H", CRC_16_DNP(data[16:32]))
+assert out[44:46] == struct.pack("<H", CRC_16_DNP(data[32:]))
+assert dnp3_strip_block_crcs(out, 40) == data
+
+= Frame length from the length field
+assert dnp3_frame_len(5) == 10
+assert dnp3_frame_len(6) == 13
+assert dnp3_frame_len(21) == 28
+assert dnp3_frame_len(22) == 31
+assert dnp3_frame_len(255) == 292
+
++ Build
+
+= Class 0123 read request
+pkt = DNP3(dst=10, src=1) / DNP3Transport(seq=0) / DNP3Application(seq=1, func_code="READ") / bytes.fromhex("3c02063c03063c04063c0106")
+assert raw(pkt) == bytes.fromhex("056414c40a0001008fedc0c1013c02063c03063c04063c01067a6f")
+
+= Default link header
+r = raw(DNP3())
+assert r[:8] == bytes.fromhex("056405c401000200")
+assert r[8:] == struct.pack("<H", CRC_16_DNP(r[:8]))
+
+= Secondary frame, LINK_STATUS
+pkt = DNP3(dir=0, prm=0, func_code="LINK_STATUS", dst=1, src=10)
+r = raw(pkt)
+assert r[:8] == bytes.fromhex("0564050b01000a00")
+assert len(r) == 10
+assert r[8:] == struct.pack("<H", CRC_16_DNP(r[:8]))
+
+= Response with IIN and three data blocks
+pkt = DNP3(dir=0, dst=1, src=10) / DNP3Transport() / DNP3Application(seq=1, func_code="RESPONSE", iin1="DEVICE_RESTART") / bytes(range(40))
+r = raw(pkt)
+assert r[2] == 50
+assert len(r) == 10 + 45 + 3 * 2
+assert r.hex() == "0564324401000a00f136c0c1818000000102030405060708090a318d0b0c0d0e0f101112131415161718191ac71e1b1c1d1e1f20212223242526276aac"
+
+= Explicit header CRC is kept
+r = raw(DNP3(crc=0x1234))
+assert r[8:10] == b"\x34\x12"
+
++ Dissect
+
+= Class 0123 read request
+pkt = DNP3(bytes.fromhex("056414c40a0001008fedc0c1013c02063c03063c04063c01067a6f"))
+assert pkt.length == 20
+assert pkt.dir == 1 and pkt.prm == 1
+assert pkt.func_code == 4
+assert pkt.dst == 10 and pkt.src == 1
+assert pkt.crc == 0xED8F
+assert pkt[DNP3Transport].fir == 1 and pkt[DNP3Transport].fin == 1
+assert pkt[DNP3Application].seq == 1
+assert pkt[DNP3Application].func_code == 1
+assert pkt[Raw].load == bytes.fromhex("3c02063c03063c04063c0106")
+assert not pkt.haslayer(Padding)
+
+= Function code names follow PRM
+assert DNP3(raw(DNP3(prm=1, func_code=0))).sprintf("%func_code%") == "RESET_LINK_STATES"
+assert DNP3(raw(DNP3(prm=0, func_code=0))).sprintf("%func_code%") == "ACK"
+assert DNP3(raw(DNP3(prm=0, func_code=11))).sprintf("%func_code%") == "LINK_STATUS"
+
+= Response IIN flags
+r = raw(DNP3(dir=0) / DNP3Transport() / DNP3Application(func_code="RESPONSE", iin1="DEVICE_RESTART+NEED_TIME", iin2="OBJECT_UNKNOWN") / b"\x01")
+pkt = DNP3(r)
+assert pkt[DNP3Application].iin1.DEVICE_RESTART
+assert pkt[DNP3Application].iin1.NEED_TIME
+assert not pkt[DNP3Application].iin1.LOCAL_CONTROL
+assert pkt[DNP3Application].iin2.OBJECT_UNKNOWN
+assert pkt[Raw].load == b"\x01"
+
+= Requests have no IIN
+pkt = DNP3(raw(DNP3() / DNP3Transport() / DNP3Application(func_code="READ") / b"\x3c\x01\x06"))
+assert pkt[DNP3Application].iin1 is None
+assert pkt[Raw].load == b"\x3c\x01\x06"
+
+= Unsolicited response has IIN
+pkt = DNP3(raw(DNP3(dir=0) / DNP3Transport() / DNP3Application(func_code="UNSOLICITED_RESPONSE", uns=1, iin1="CLASS_1_EVENTS")))
+assert pkt[DNP3Application].uns == 1
+assert pkt[DNP3Application].iin1.CLASS_1_EVENTS
+
++ Data blocks
+
+= User data of 15, 16, 17, 32 and 250 bytes
+for n in (15, 16, 17, 32, 250):
+    payload = bytes((i * 7) & 0xFF for i in range(n - 3))
+    pkt = DNP3() / DNP3Transport() / DNP3Application(func_code="WRITE") / payload
+    r = raw(pkt)
+    assert r[2] == 5 + n
+    assert len(r) == dnp3_frame_len(5 + n)
+    d = DNP3(r)
+    assert d[Raw].load == payload
+    assert not d.haslayer(Padding)
+    assert raw(d) == r
+
+= Every block CRC is valid on the wire
+r = raw(DNP3() / DNP3Transport() / DNP3Application() / bytes(range(60)))
+assert r[8:10] == struct.pack("<H", CRC_16_DNP(r[:8]))
+body = r[10:]
+while body:
+    n = min(16, len(body) - 2)
+    assert body[n:n + 2] == struct.pack("<H", CRC_16_DNP(body[:n]))
+    body = body[n + 2:]
+
+= Rebuild of a dissected frame is identical
+r = bytes.fromhex("0564324401000a00f136c0c1818000000102030405060708090a318d0b0c0d0e0f101112131415161718191ac71e1b1c1d1e1f20212223242526276aac")
+assert raw(DNP3(r)) == r
+
+= Wrong header CRC is dissected and kept
+r = bytearray(raw(DNP3() / DNP3Transport() / DNP3Application()))
+r[8] ^= 0xFF
+pkt = DNP3(bytes(r))
+assert pkt.crc != CRC_16_DNP(bytes(r[:8]))
+assert raw(pkt) == bytes(r)
+
+= Two frames in one buffer
+first = raw(DNP3(dst=10, src=1) / DNP3Transport() / DNP3Application(func_code="READ") / b"\x3c\x01\x06")
+second = raw(DNP3(dir=0, prm=0, func_code="LINK_STATUS"))
+pkt = DNP3(first + second)
+assert pkt[Raw].load == b"\x3c\x01\x06"
+assert raw(pkt[Padding]) == second
+
+= Truncated frame does not crash
+r = raw(DNP3() / DNP3Transport() / DNP3Application() / bytes(40))
+pkt = DNP3(r[:30])
+assert pkt.length == 48
+
++ Transport
+
+= Only the first segment carries the application header
+pkt = DNP3(raw(DNP3() / DNP3Transport(fir=0, fin=1, seq=5) / b"\x01\x02\x03"))
+assert pkt[DNP3Transport].seq == 5
+assert not pkt.haslayer(DNP3Application)
+assert pkt[Raw].load == b"\x01\x02\x03"
+
+= Link frames without user data have no transport layer
+pkt = DNP3(raw(DNP3(func_code="REQUEST_LINK_STATUS")))
+assert not pkt.haslayer(DNP3Transport)
+
++ Answers
+
+= Response answers request
+req = DNP3(dst=10, src=1) / DNP3Transport() / DNP3Application(seq=3, func_code="READ")
+rep = DNP3(dir=0, dst=1, src=10) / DNP3Transport() / DNP3Application(seq=3, func_code="RESPONSE")
+assert rep.answers(req)
+assert not req.answers(rep)
+
+= Wrong sequence or address does not answer
+req = DNP3(dst=10, src=1) / DNP3Transport() / DNP3Application(seq=3, func_code="READ")
+assert not (DNP3(dir=0, dst=1, src=10) / DNP3Transport() / DNP3Application(seq=4, func_code="RESPONSE")).answers(req)
+assert not (DNP3(dir=0, dst=1, src=11) / DNP3Transport() / DNP3Application(seq=3, func_code="RESPONSE")).answers(req)
+
++ TCP
+
+= Dissect on port 20000
+r = raw(Ether() / IP() / TCP(sport=40000, dport=20000) / DNP3(dst=10, src=1) / DNP3Transport() / DNP3Application(func_code="READ") / b"\x3c\x01\x06")
+pkt = Ether(r)
+assert pkt.haslayer(DNP3Application)
+assert pkt[DNP3].dst == 10
+
+= Dissect on UDP port 20000
+pkt = Ether(raw(Ether() / IP() / UDP(sport=20000, dport=20000) / DNP3(dir=0, prm=0, func_code="LINK_STATUS")))
+assert pkt[DNP3].func_code == 11
+
+= tcp_reassemble waits for the whole frame
+r = raw(DNP3() / DNP3Transport() / DNP3Application() / bytes(40))
+assert DNP3.tcp_reassemble(r[:2], {}, {}) is None
+assert DNP3.tcp_reassemble(r[:30], {}, {}) is None
+pkt = DNP3.tcp_reassemble(r, {}, {})
+assert pkt[Raw].load == bytes(40)
