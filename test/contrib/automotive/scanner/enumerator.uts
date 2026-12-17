@@ -203,7 +203,7 @@ assert e._retry_pkt[EcuState(session=1)]
 
 = ServiceEnumerator execute
 
-from queue import Queue
+from queue import Empty, Queue
 from scapy.supersocket import SuperSocket
 
 class MockISOTPSocket(SuperSocket):
@@ -221,7 +221,12 @@ class MockISOTPSocket(SuperSocket):
             for c in rcvd_queue:
                 self.rcvd_queue.put(c)
     def recv_raw(self, x=MTU):
-        pkt = bytes(self.rcvd_queue.get(True, 0.01))
+        try:
+            pkt = bytes(self.rcvd_queue.get(True, 0.01))
+        except Empty:
+            # No more packets will arrive during this exchange: signal the
+            # end of the stream so the sniffer stops the socket cleanly.
+            raise EOFError
         return UDS, pkt, 10.0
     def send(self, x):
         sx = raw(x)
