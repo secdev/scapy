@@ -125,6 +125,31 @@ assert HTTPResponse in session.process(response + b"\x81\x05Hello", cls=WebSocke
 assert session.session["handshake-state"] == WebSocket.HandshakeState.OPEN
 assert session.process(b"", cls=WebSocket).load == b"Hello"
 
+= Client checks the server's Sec-WebSocket-Accept value
+from scapy.error import Scapy_Exception
+from scapy.layers.http import HTTP
+
+opening = HTTP(request)[HTTPRequest]
+answer = HTTP(response)[HTTPResponse]
+state = WebSocket.http_upgrade_response(answer, opening)["handshake-state"]
+assert state == WebSocket.HandshakeState.OPEN
+
+# A server that never saw the key cannot compute the accept value.
+for accept in [b"s3pPLMBiTxaQ9kYGzzhZRbK+xOp=", None]:
+    answer.Sec_WebSocket_Accept = accept
+    try:
+        WebSocket.http_upgrade_response(answer, opening)
+        assert False
+    except Scapy_Exception:
+        pass
+
+# Sec-WebSocket-Key is a request header, so the response alone proves nothing.
+try:
+    WebSocket.http_upgrade_response(HTTP(response)[HTTPResponse])
+    assert False
+except Scapy_Exception:
+    pass
+
 = Compression with context takeover from RFC 7692 section 7.2.3.2
 from scapy.contrib.websocket import WebSocketDeflateDecoder
 

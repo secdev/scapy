@@ -376,12 +376,15 @@ class WebSocket(Packet):
         ), {"handshake-state": cls.HandshakeState.OPEN, "extensions": {}}
 
     @classmethod
-    def http_upgrade_response(cls, response):
+    def http_upgrade_response(cls, response, request=None):
         """Check a server's opening-handshake response for HTTP_Client.
 
         Used by ``HTTP_Client.upgrade(response, WebSocket)``. Returns the
         stream state of the upgraded connection, and raises when the
         server's answer is not a valid WebSocket handshake.
+
+        :param request: the opening handshake that was sent, which holds
+            the key the server must echo back.
         """
         # RFC6455 sect 4.2.2 - the response must confirm the protocol switch.
         if (response.Upgrade or b"").lower() != b"websocket" or b"upgrade" not in [
@@ -389,15 +392,20 @@ class WebSocket(Packet):
         ]:
             raise Scapy_Exception("Invalid WebSocket handshake response")
 
-        # RFC6455 sect 4.2.2 - "[...] SHA-1 [...] base64 [...]"
-        # The key is only echoed by some servers: skip when absent.
-        key = getattr(response, "Sec_WebSocket_Key", None)
-        if key is not None:
-            accept = base64.b64encode(
-                sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()
-            )
-            if response.Sec_WebSocket_Accept != accept:
-                raise Scapy_Exception("Invalid WebSocket handshake response")
+        # RFC6455 sect 4.1 - "If the response lacks a |Sec-WebSocket-Accept|
+        # header field or [...] contains a value other than the base64-encoded
+        # SHA-1 of the concatenation of the |Sec-WebSocket-Key| [...] with the
+        # string "258EAFA5-E914-47DA-95CA-C5AB0DC85B11" [...], the client MUST
+        # _Fail the WebSocket Connection_."
+        # Sec-WebSocket-Key is a request header, so only the request has it.
+        key = request.Sec_WebSocket_Key if request is not None else None
+        if key is None:
+            raise Scapy_Exception("Missing WebSocket key in the opening handshake")
+        accept = base64.b64encode(
+            sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()
+        )
+        if response.Sec_WebSocket_Accept != accept:
+            raise Scapy_Exception("Invalid WebSocket handshake response")
 
         # The connection is open, with the parameters accepted by the server.
         session = {"handshake-state": cls.HandshakeState.OPEN}
