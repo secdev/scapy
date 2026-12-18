@@ -54,10 +54,13 @@ class PIMv2Hdr(Packet):
         """
         p += pay
         if self.chksum is None:
-            # RFC7761 sect 4.9.3 - the Register checksum only covers the PIM
-            # header and the 4 bytes that follow it, not the encapsulated
-            # multicast data packet.
-            ck_data = p[:8] if self.type == 1 else p
+            if self.type == 1:
+                # RFC7761 sect 4.9.3 - the Register checksum only covers the
+                # PIM header and the 4 bytes that follow it, not the
+                # encapsulated multicast data packet.
+                ck_data = p[:8]
+            else:
+                ck_data = p
             if isinstance(self.underlayer, IP):
                 ck = checksum(ck_data)
                 # ck = in4_chksum(103, self.underlayer, p)
