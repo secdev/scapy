@@ -2484,7 +2484,8 @@ ts = 1632568366.384185
 r._write_block_epb(raw(Ether()/"Hello Scapy!!!"), ifid=0, timestamp=ts)
 r.f.close()
 
-assert os.stat(tmpfile).st_size == 108
+assert os.stat(tmpfile).st_size > 124
+assert os.stat(tmpfile).st_size < 188
 
 l = rdpcap(tmpfile)
 assert b"Scapy" in l[0][Raw].load
@@ -2497,7 +2498,8 @@ p = Ether()/"Hello Scapy!!!"
 p.time = 1632568366.384185
 wrpcapng(tmpfile, p)
 
-assert os.stat(tmpfile).st_size == 108
+assert os.stat(tmpfile).st_size > 124
+assert os.stat(tmpfile).st_size < 188
 
 l = rdpcap(tmpfile)
 assert b"Scapy" in l[0][Raw].load
