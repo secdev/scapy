@@ -437,6 +437,9 @@ class BERcodec_INTEGER(BERcodec_Object[int]):
     @classmethod
     def enc(cls, i, size_len=0, **_kwargs):  # type: ignore[override]
         # type: (int, Optional[int], **Any) -> bytes
+        # Resolve volatile values (e.g. IntAutoTime) once, so that every
+        # byte is computed from the same integer.
+        i = int(i)
         ls = []
         while True:
             ls.append(i & 0xff)
