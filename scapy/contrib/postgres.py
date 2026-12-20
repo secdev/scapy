@@ -183,7 +183,7 @@ class _ZeroPadding(Packet):
 class SignedIntStrPair(_ZeroPadding):
     name = "Bytes data"
     fields_desc = [
-        FieldLenField("len", 0, fmt="i", length_of="value"),
+        FieldLenField("len", None, fmt="i", length_of="data"),
         StrLenField(
             "data", None, length_from=lambda pkt: pkt.len if pkt.len > 0 else 0
         ),
