@@ -74,6 +74,35 @@ pkt.A = 1
 pkt.B = 1
 assert pkt.C == 1
 
+= Field containers are kept when a subclass overloads their default (GH4657)
+~ core field
+
+assert isinstance(Emph(ByteField("A", 0)).copy(), Emph)
+
+class TEST_CONTAINERS(Packet):
+    fields_desc = [
+        Emph(ByteField("A", 0)),
+        ConditionalField(ByteField("B", 1), lambda pkt: pkt.A == 1),
+        PadField(ByteField("C", 2), 4),
+        ConditionalField(
+            MultipleTypeField(
+                [(ShortField("D", 3), lambda pkt: pkt.A == 2)],
+                ByteField("D", 4),
+            ),
+            lambda pkt: pkt.A,
+        ),
+    ]
+
+class TEST_CONTAINERS_SUB(TEST_CONTAINERS):
+    A = 2
+    B = 5
+    C = 6
+    D = 7
+
+assert [type(f) for f in TEST_CONTAINERS_SUB.fields_desc] == [type(f) for f in TEST_CONTAINERS.fields_desc]
+assert raw(TEST_CONTAINERS()) == b"\x00\x02\x00\x00\x00"
+assert raw(TEST_CONTAINERS_SUB()) == b"\x02\x06\x00\x00\x00\x00\x07"
+
 = Simple tests
 
 assert LongField("test", None).addfield(None, b"", 0x44434241) == b'\x00\x00\x00\x00DCBA'
