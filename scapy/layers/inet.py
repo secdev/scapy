@@ -265,7 +265,11 @@ class IPOption_Timestamp(IPOption):
                                  3: "prespecified_ip_addr"}),
                    ConditionalField(IPField("internet_address", "0.0.0.0"),
                                     lambda pkt: pkt.flg != 0),
-                   IntField('timestamp', 0)]
+                   IntField('timestamp', 0),
+                   # Further timestamp (or address + timestamp) slots
+                   StrLenField("extra_entries", b"",
+                               length_from=lambda pkt: max(
+                                   0, (pkt.length or 0) - (12 if pkt.flg else 8)))]
 
     def post_build(self, p, pay):
         if self.length is None:
