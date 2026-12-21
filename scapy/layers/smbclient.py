@@ -96,6 +96,7 @@ from scapy.layers.smb2 import (
     SMB2_Read_Request,
     SMB2_Read_Response,
     SMB2_SIGNING_ALGORITHMS,
+    SMB2_SUPPORTED_DIALECTS,
     SMB2_Session_Setup_Request,
     SMB2_Session_Setup_Response,
     SMB2_Signing_Capabilities,
@@ -151,7 +152,7 @@ class SMB_Client(Automaton):
             self.DIALECTS = sorted(
                 [
                     x
-                    for x in [0x0202, 0x0210, 0x0300, 0x0302, 0x0311]
+                    for x in SMB2_SUPPORTED_DIALECTS
                     if x >= MIN_DIALECT and x <= self.MAX_DIALECT
                 ]
             )
@@ -410,6 +411,16 @@ class SMB_Client(Automaton):
             else:
                 if SMB2_Negotiate_Protocol_Response in pkt:
                     # SMB2 was negotiated !
+                    # [MS-SMB2] sect 3.2.5.2 - "If the DialectRevision field in the
+                    # SMB2 NEGOTIATE Response doesn't match one of the dialects in
+                    # the original SMB2 NEGOTIATE Request, the client MUST close
+                    # the connection"
+                    if pkt.DialectRevision not in self.DIALECTS:
+                        self.ErrorStatus = (
+                            "NEGOTIATE FAILURE: dialect 0x%04x wasn't offered."
+                            % pkt.DialectRevision
+                        )
+                        raise self.NEGO_FAILED()
                     self.session.Dialect = pkt.DialectRevision
                     # If required, compute sessions
                     self.session.computeSMBConnectionPreauth(

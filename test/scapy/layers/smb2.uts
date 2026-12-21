@@ -392,6 +392,34 @@ finally:
     client.close()
     peer.close()
 
+= A NEGOTIATE response holding a dialect that was not offered is refused
+
+import socket
+from scapy.automaton import Automaton
+from scapy.layers.smb2 import DirectTCP, SMBStreamSocket
+from scapy.layers.smb2 import SMB2_Header, SMB2_Negotiate_Protocol_Response
+from scapy.layers.smbclient import SMB_Client
+
+# 0x0301 is not an SMB2 dialect revision, so the session it opens has no
+# signing algorithm in _calc_signature.
+response = DirectTCP() / SMB2_Header(Flags="SMB2_FLAGS_SERVER_TO_REDIR")
+response /= SMB2_Negotiate_Protocol_Response(DialectRevision=0x0301)
+client, peer = socket.socketpair()
+peer.sendall(raw(response))
+machine = SMB_Client(SMBStreamSocket(client, DirectTCP))
+machine.add_breakpoints(machine.NEGOTIATED, machine.NEGO_FAILED)
+try:
+    try:
+        machine.run()
+        assert False, "the automaton stopped on no breakpoint"
+    except Automaton.Breakpoint as bp:
+        assert bp.state == "NEGO_FAILED", bp.state
+finally:
+    machine.forcestop()
+    machine.destroy()
+    client.close()
+    peer.close()
+
 = SMB2 Tree connect response
 
 tree_con_resp = Ether(b'RT\x00O9TRT\x00\x1c\x91\x8d\x08\x00E\x00\x00\xfeM\xfb@\x00\x80\x06)\xe1\xc0\xa8\x00h\xc0\xa8\x00e\x01\xbd\xc2@gX\xca\xb8\xd6a\x0fJP\x18 \x13\x83\x0e\x00\x00\x00\x00\x00\xd2\xfeSMB@\x00\x01\x00\xcc\x00\x00\xc0\x03\x00\x01\x00\x19\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\xff\xfe\x00\x00\x00\x00\x00\x00!\x00\x00\x00\x00$\x08\x00\x1a\xc0\nRt\xe7\x04\x1b;\xd3gV\xe0\x1e\x87\xd1\t\x00\x01\x00\x8a\x00\x00\x00\x82\x00\x00\x00SRdr0\x00\x00\x00\x03\x00\x00\x00`\x00\x00\x00"\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\xc0\xa8\x00il\x00\\\x00s\x00h\x00a\x00r\x00\x01\x00\x00\x00\x00\x00\x00\x00\xc0\xa8d\x8f\x1e\xd4.mk\xa0\xa3py\xa4\x9c\x8dJ\xc8\xd0\x9a\xfd\xc1\x00\x00\x02\x00\x06\x00\x00\x00\x00\x00\x02\x00\x02\x00\x01\x00\x00\x00\\\x00\\\x00S\x00C\x00A\x00L\x00E\x00O\x00U\x00T\x00\\\x00s\x00h\x00a\x00r\x00e\x001\x00')
@@ -665,3 +693,50 @@ s.Dialect = 0x0311
 
 pkt = SMB2_Header(bytes(SMB2_Header(Command="SMB2_NEGOTIATE")))
 assert SMB2_Header in s.in_pkt(pkt)
+
+
++ SMB2 dialect enforcement
+
+= The server picks a dialect it implements, or fails the negotiation
+~ smb2
+
+import socket
+from scapy.layers.smb2 import DirectTCP, SMBStreamSocket
+from scapy.layers.smb2 import SMB2_Header, SMB2_Negotiate_Protocol_Request
+from scapy.layers.smbserver import SMB_Server
+
+request = DirectTCP() / SMB2_Header(Command="SMB2_NEGOTIATE")
+request /= SMB2_Negotiate_Protocol_Request(Dialects=[0x0301])
+server, peer = socket.socketpair()
+peer.sendall(raw(request))
+machine = SMB_Server(sock=SMBStreamSocket(server, DirectTCP), verb=False)
+machine.runbg()
+try:
+    peer.settimeout(5)
+    resp = DirectTCP(peer.recv(4096))
+    assert resp[SMB2_Header].Status == 0xC00000BB  # STATUS_NOT_SUPPORTED
+    assert machine.session.Dialect != 0x0301
+finally:
+    machine.forcestop()
+    machine.destroy()
+    server.close()
+    peer.close()
+
+= A dialect that cannot be signed is rejected instead of signed with nul bytes
+~ smb2
+
+from scapy.layers.smb2 import SMB2_Header, SMB2_Tree_Connect_Request
+
+# verify() compared SecuritySignature with the 16 nul bytes that
+# _calc_signature returned for a dialect it has no algorithm for.
+pkt = SMB2_Header(bytes(
+    SMB2_Header(Command="SMB2_TREE_CONNECT", Flags="SMB2_FLAGS_SIGNED") /
+    SMB2_Tree_Connect_Request(Path="\\\\srv\\share")
+))
+assert pkt.SecuritySignature == b"\x00" * 16
+
+try:
+    pkt.verify(0x0301, b"A" * 16)
+    assert False, "a message with an empty signature was accepted"
+except ValueError:
+    pass

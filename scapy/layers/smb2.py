@@ -88,6 +88,11 @@ SMB_DIALECTS = {
     0x0311: "SMB 3.1.1",
 }
 
+# The dialect revisions Scapy implements, i.e. the ones it can sign and encrypt.
+# 0x02FF ("SMB 2.???") is not one of them: it only appears in the SMB1
+# multi-protocol negotiate exchange.
+SMB2_SUPPORTED_DIALECTS = [0x0202, 0x0210, 0x0300, 0x0302, 0x0311]
+
 # SMB2 sect 2.1.2.1
 REPARSE_TAGS = {
     0x00000000: "IO_REPARSE_TAG_RESERVED_ZERO",
@@ -1055,8 +1060,9 @@ class SMB2_Header(Packet):
             sig = Hmac_SHA256(SigningSessionKey).digest(s)
             sig = sig[:16]
         else:
-            log_runtime.warning("Unknown SMB Version %s ! Cannot sign." % dialect)
-            sig = b"\x00" * 16
+            # Returning a fixed value here would make verify() accept any message
+            # that carries that same value in SecuritySignature.
+            raise ValueError("Unknown SMB Version %s ! Cannot sign." % dialect)
         return sig
 
     def sign(self, dialect, SigningSessionKey, SigningAlgorithmId=None, IsClient=None):
