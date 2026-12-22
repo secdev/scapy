@@ -87,7 +87,9 @@ class NetflowHeader(Packet):
     fields_desc = [ShortField("version", 1)]
 
 
-for port in [2055, 2056, 9995, 9996, 6343]:  # Classic NetFlow ports
+# Note: 6343 is the IANA-assigned sFlow port (see scapy.contrib.sflow),
+# so it is not claimed here for NetFlow.
+for port in [2055, 2056, 9995, 9996]:  # Classic NetFlow ports
     bind_bottom_up(UDP, NetflowHeader, dport=port)
     bind_bottom_up(UDP, NetflowHeader, sport=port)
 # However, we'll default to 2055, classic among classics :)
