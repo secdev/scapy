@@ -156,7 +156,7 @@ class OFPMatch(Packet):
             else:
                 lst_bits += "0"
         else:
-            w1 = binrepr(self.wildcards1)
+            w1 = binrepr(int(self.wildcards1))
             lst_bits += "0" * (2 - len(w1))
             lst_bits += w1
 
@@ -216,7 +216,7 @@ class OFPMatch(Packet):
             else:
                 lst_bits += "0"
         else:
-            w2 = binrepr(self.wildcards2)
+            w2 = binrepr(int(self.wildcards2))
             lst_bits += "0" * (8 - len(w2))
             lst_bits += w2
 
