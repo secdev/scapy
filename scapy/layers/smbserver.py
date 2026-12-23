@@ -107,6 +107,7 @@ from scapy.layers.smb2 import (
     SMB2_Read_Request,
     SMB2_Read_Response,
     SMB2_SIGNING_ALGORITHMS,
+    SMB2_SUPPORTED_DIALECTS,
     SMB2_Session_Logoff_Request,
     SMB2_Session_Logoff_Response,
     SMB2_Session_Setup_Request,
@@ -382,6 +383,8 @@ class SMB_Server(Automaton):
             CreditCharge=1,
         )
 
+        DialectRevision = None
+
         if SMBNegotiate_Request in pkt:
             # SMB1. We don't support anything else than a Multi-Protocol Negotiate.
             # [MS-SMB2] 3.2.4.2.2.1 Multi-Protocol Negotiate
@@ -421,15 +424,18 @@ class SMB_Server(Automaton):
             # SMB2
             self.update_smbheader(pkt)
 
-            # Find common revisions
-            DialectRevisions = pkt[SMB2_Negotiate_Protocol_Request].Dialects
-            DialectRevisions = [x for x in DialectRevisions if x <= self.MAX_DIALECT]
+            # [MS-SMB2] sect 3.3.5.4 - "The server MUST select the greatest
+            # common dialect between the dialects it implements and the Dialects
+            # array of the SMB2 NEGOTIATE request"
+            DialectRevisions = [
+                x
+                for x in pkt[SMB2_Negotiate_Protocol_Request].Dialects
+                if x in SMB2_SUPPORTED_DIALECTS and x <= self.MAX_DIALECT
+            ]
             DialectRevisions.sort(reverse=True)
             if DialectRevisions:
                 DialectRevision = DialectRevisions[0]
-                if DialectRevision & 0xFF != 0xFF:
-                    # Version isn't SMB X.???
-                    self.session.Dialect = DialectRevision
+                self.session.Dialect = DialectRevision
 
             # SecurityMode
             if pkt.SecurityMode.SIGNING_REQUIRED:
