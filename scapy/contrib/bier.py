@@ -23,7 +23,8 @@ class BIERLength:
 BIERnhcls = {1: "MPLS",
              2: "MPLS",
              4: "IPv4",
-             5: "IPv6"}
+             5: "OAM",
+             6: "IPv6"}
 
 
 class BIFT(Packet):
@@ -54,6 +55,6 @@ class BIER(Packet):
 
 
 bind_layers(BIER, IP, Proto=4)
-bind_layers(BIER, IPv6, Proto=5)
+bind_layers(BIER, IPv6, Proto=6)
 bind_layers(UDP, BIFT, dport=8138)
 bind_layers(BIFT, BIER)
