@@ -86,6 +86,7 @@ pair = SignedIntStrPair(b"\x00\x00\x00\x04\x01\x02\x03\x04")
 
 assert pair.len == 4
 assert pair.data == b"\x01\x02\x03\x04"
+assert bytes(SignedIntStrPair(data=b"\x01\x02\x03\x04")) == bytes(pair)
 
 command_response_packet = (
     b"\x54\x00\x00\x00\x20\x00\x01\x76\x65\x72\x73\x69\x6f\x6e\x00\x00"
