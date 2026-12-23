@@ -555,6 +555,20 @@ bytes(p.payload) == bytes(PNIOServiceReqPDU(args_length=8, args_max=15, max_coun
     ]
   ) / b'\xef')
 
+= PNIOServiceReqPDU length fields with stacked payload
+# A block stacked as payload (instead of blocks=[...]) must be covered
+# by the automatically computed NDR length fields.
+p = PNIOServiceReqPDU() / IODReadReq(block_length=60, seqNum=1,
+                                     subslotNumber=1, index=0xAFF1,
+                                     recordDataLength=4096)
+q = PNIOServiceReqPDU(bytes(p))
+assert q.args_max == q.args_length == q.max_count == q.actual_count == 64
+assert isinstance(q.blocks[0], IODReadReq)
+# Explicitly set values are preserved
+p = PNIOServiceReqPDU(args_max=1392, max_count=1392) / IODReadReq()
+q = PNIOServiceReqPDU(bytes(p))
+assert (q.args_max, q.max_count, q.args_length, q.actual_count) == (1392, 1392, 64, 64)
+
 
 ####################################################################
 ####################################################################
