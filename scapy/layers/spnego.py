@@ -1178,10 +1178,21 @@ class SPNEGOSSP(SSP):
         if Context.state == SPNEGOSSP.STATE.MICONLY:
             # We have already finished the inner-ssp, and are just doing
             # an extra exchange because we were asked for the mechListMIC.
-            if negState == 0:
-                return Context, None, GSS_S_COMPLETE
-            else:
+            if negState != 0:
                 return Context, None, GSS_S_BAD_MIC
+
+            # RFC4178 sect 5 c) I - "The initiator MUST then verify this
+            # mechlistMIC token." As in the non-MIC-only case below, the acceptor
+            # computes it over the mechanisms that the **client requested**.
+            if input_token.mechListMIC:
+                Context.ssp.VerifyMechListMIC(
+                    Context.ssp_context,
+                    input_token.mechListMIC.value,
+                    Context.get_mechListMIC(),
+                )
+                Context.verified_mic = True
+
+            return Context, None, GSS_S_COMPLETE
 
         # Call inner-SSP
         Context.ssp_context, output_token_inner, status = (
