@@ -17,26 +17,28 @@ from scapy.config import conf
 from scapy.error import warning
 from scapy.fields import StrField
 from scapy.layers.inet import TCP, UDP
-from scapy.packet import Packet, bind_layers, Raw, Padding
+from scapy.packet import Packet, bind_layers, Raw
 
 SIP_Shortened_Headers = {
-        "i" : "Call-ID",
-        "m" : "Contact",
-        "e" : "Content-Encoding",
-        "l" : "Content-Length",
-        "c" : "Content-Type",
-        "f" : "From",
-        "s" : "Subject",
-        "k" : "Supported",
-        "t" : "To",
-        "v" : "Via",
-        }
+    "i" : "Call-ID",
+    "m" : "Contact",
+    "e" : "Content-Encoding",
+    "l" : "Content-Length",
+    "c" : "Content-Type",
+    "f" : "From",
+    "s" : "Subject",
+    "k" : "Supported",
+    "t" : "To",
+    "v" : "Via",
+}
+
 
 def _strip_header_name(name):
     """Takes a header key (i.e., "Host" in "Host: www.google.com",
     and returns a stripped representation of it
     """
     return plain_str(name).strip().replace("-", "_")
+
 
 def _elongate_header(name):
     """Elongate the header name"""
@@ -45,6 +47,7 @@ def _elongate_header(name):
     name = SIP_Shortened_Headers.get(name.lower(), name)
 
     return name.replace("-", "_")
+
 
 class _SIPHeaderField(StrField):
     """ Modified StrField to handle SIP Header names and multiple values"""
@@ -64,9 +67,9 @@ class _SIPHeaderField(StrField):
 
         if isinstance(x, list):
             return "; ".join(
-                    f"{plain_str(name)}: {plain_str(value)}"
-                    for name, value in x
-                )
+                f"{plain_str(name)}: {plain_str(value)}"
+                for name, value in x
+            )
 
         return StrField.i2repr(self, pkt, x)
 
@@ -146,6 +149,7 @@ def _dissect_headers(obj, s):
 
     return first_line, body
 
+
 def _generate_headers(*args):
     """Generate the header fields based on their name"""
     # Order headers
@@ -157,6 +161,7 @@ def _generate_headers(*args):
     for h in sorted(all_headers):
         results.append(_SIPHeaderField(h, None))
     return results
+
 
 GENERAL_HEADERS = [
     "Accept",
@@ -211,6 +216,7 @@ RESPONSE_HEADERS = [
     "WWW-Authenticate"
 ]
 
+
 def _header_lines(values, default_name=None):
 
     s = b""
@@ -227,11 +233,11 @@ def _header_lines(values, default_name=None):
 
     return s
 
+
 class _SIPContent(Packet):
 
     def _build_start_line(self):
         raise NotImplementedError
-
 
     def self_build(self, **kwargs):
         """Takes an SIPRequest or SIPResponse object, and creates its
@@ -242,7 +248,6 @@ class _SIPContent(Packet):
         if self.raw_packet_cache is not None:
             return self.raw_packet_cache
         p = self._build_start_line()
-
 
         # Walk all the fields, in order
         for f in self.fields_desc:
@@ -255,8 +260,8 @@ class _SIPContent(Packet):
             if not val:
                 if f.name == "Content_Length":
                     # Add Content-Length anyways
-                    val = [( b"Content-Length",
-                            str(len(self.payload or b"")) )]
+                    val = [(b"Content-Length",
+                            str(len(self.payload or b"")))]
                 else:
                     # Not specified. Skip
                     continue
@@ -276,6 +281,7 @@ class _SIPContent(Packet):
             p = f.addfield(self, p, b"\r\n")
         return p
 
+
 class SIPRequest(_SIPContent):
     name = "SIP Request"
     fields_desc = (
@@ -285,18 +291,18 @@ class SIPRequest(_SIPContent):
             StrField("SIP_Version", "SIP/2.0")
         ]
         + _generate_headers(
-                GENERAL_HEADERS,
-                REQUEST_HEADERS,
-            )
+            GENERAL_HEADERS,
+            REQUEST_HEADERS,
+        )
         + [
             _SIPHeaderField("Unknown_Headers", None)
         ]
     )
 
     def _build_start_line(self):
-        return b" ".join([ bytes_encode(self.Method),
-                           bytes_encode(self.Request_URI),
-                           bytes_encode(self.SIP_Version)]) + b"\r\n"
+        return b" ".join([bytes_encode(self.Method),
+                          bytes_encode(self.Request_URI),
+                          bytes_encode(self.SIP_Version)]) + b"\r\n"
 
     def do_dissect(self, s):
         first_line, body = _dissect_headers(self, s)
@@ -316,6 +322,7 @@ class SIPRequest(_SIPContent):
     def mysummary(self):
         return self.sprintf("%SIPRequest.Method% '%SIPRequest.Request_URI%' ")
 
+
 class SIPResponse(_SIPContent):
     name = "SIP Response"
     fields_desc = (
@@ -325,23 +332,24 @@ class SIPResponse(_SIPContent):
             StrField("Reason_Phrase", "OK")
         ]
         + _generate_headers(
-                GENERAL_HEADERS,
-                RESPONSE_HEADERS,
-            )
+            GENERAL_HEADERS,
+            RESPONSE_HEADERS,
+        )
         + [
             _SIPHeaderField("Unknown_Headers", None)
         ]
     )
 
     def _build_start_line(self):
-        return b" ".join([ bytes_encode(self.SIP_Version),
-                           bytes_encode(self.Status_Code),
-                           bytes_encode(self.Reason_Phrase)]) + b"\r\n"
+        return b" ".join([bytes_encode(self.SIP_Version),
+                          bytes_encode(self.Status_Code),
+                          bytes_encode(self.Reason_Phrase)]) + b"\r\n"
 
     def do_dissect(self, s):
         first_line, body = _dissect_headers(self, s)
         try:
-            SIP_Version, Status_Code, Reason_Phrase = re.split(rb"\s+", first_line, maxsplit=2)
+            SIP_Version, Status_Code, Reason_Phrase = re.split(rb"\s+",
+                                                               first_line, maxsplit=2)
             self.setfieldval("SIP_Version", SIP_Version)
             self.setfieldval("Status_Code", Status_Code)
             self.setfieldval("Reason_Phrase", Reason_Phrase)
@@ -415,7 +423,7 @@ class SIP(Packet):
 
         content_length = None
 
-        if header_list == None:
+        if header_list is None:
             raise ValueError("No start line")
 
         for header in header_list[1:]:
@@ -441,7 +449,6 @@ class SIP(Packet):
             content_length = 0
 
         return crlfcrlfIndex + len(crlfcrlf) + content_length
-
 
     # tcp_reassemble is used by TCPSession in session.py
     @classmethod
