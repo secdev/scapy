@@ -7,7 +7,7 @@
 SIP 2.0 layer.
 Based on RFC 3261
 
-Since the protocol is inspired by HTTP some function are imported from its layer
+Since the protocol is inspired by HTTP
 """
 
 import re
