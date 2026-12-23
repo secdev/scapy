@@ -11,11 +11,10 @@ load_layer("sip")
 
 import os
 
-filename = scapy_path("/test/pcaps/sip_request_basic.pcap")
-
-a = sniff(offline=filename)
-
-a[0].show()
+pkts = [
+    IP()/UDP(sport=5060, dport=5060)/Raw(load=b'OPTIONS sip:example.net SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-a1\r\nMax-Forwards: 70\r\nFrom: <sip:alice@example.org>;tag=f1\r\nTo: <sip:bob@example.net>\r\nCall-ID: call-a@example.net\r\nCSeq: 1 OPTIONS\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER\r\nAccept: application/sdp\r\nSupported: 100rel, timer\r\nContent-Length: 0\r\n\r\n'),
+]
+a = sniff(offline=pkts)
 
 assert SIPRequest in a[0]
 assert a[0].Via == [(b"Via", b"SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-a1")]
@@ -24,7 +23,7 @@ assert a[0].From == [(b"From", b"<sip:alice@example.org>;tag=f1")]
 assert a[0].To == [(b"To", b"<sip:bob@example.net>")]
 assert a[0].Call_ID == [(b"Call-ID", b"call-a@example.net")]
 assert a[0].Cseq == [(b"CSeq", b"1 OPTIONS")]
-assert a[0].Allow == [(b"Allow", b"INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER, INFO, UPDATE, PRACK, REFER, NOTIFY, SUBSCRIBE, MESSAGE")]
+assert a[0].Allow == [(b"Allow", b"INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER")]
 assert a[0].Accept == [(b"Accept", b"application/sdp")]
 assert a[0].Supported == [(b"Supported", b"100rel, timer")]
 assert a[0].Content_Length == [(b"Content-Length", b"0")]
@@ -46,7 +45,7 @@ assert a[0].From == [(b"From", b"<sip:alice@example.com>;tag=123")]
 ~ sip
 
 pkts = [
-    IP()/UDP(dport=5060)/SIP()/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nL: bad\r\nFrom: <sip:alice@example.com>;tag=123\r\n\r\n'),
+    IP()/UDP(sport=5060, dport=5060)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nL: bad\r\nFrom: <sip:alice@example.com>;tag=123\r\n\r\n'),
 ]
 a = sniff(offline=pkts)
 
@@ -71,7 +70,7 @@ assert a[0].From == [(b"From", b"<sip:alice@example.com>;tag=123")]
 ~ sip
 
 pkts = [
-    IP()/UDP(dport=5060)/SIP()/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nContent-Length: 0\r\nX-custom-header: <sip:alice@example.com>;tag=123\r\n\r\n'),
+    IP()/UDP(sport=9999, dport=5060)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nContent-Length: 0\r\nX-custom-header: <sip:alice@example.com>;tag=123\r\n\r\n'),
 ]
 a = sniff(offline=pkts)
 
