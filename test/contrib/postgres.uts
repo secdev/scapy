@@ -186,6 +186,17 @@ assert len(error_response.error_fields) == 8
 assert error_response.error_fields[0] == ("Severity", b"ERROR")
 assert error_response.error_fields[7] == ("Routine", b"parserOpenTable")
 
+= function call response
+
+function_call_response = FunctionCallResponse(b"V\x00\x00\x00\x0b\x00\x00\x00\x03abc")
+assert function_call_response.result_len == 3
+assert function_call_response.result == b"abc"
+assert bytes(FunctionCallResponse(result=b"abc")) == b"V\x00\x00\x00\x0b\x00\x00\x00\x03abc"
+
+null_function_call_response = FunctionCallResponse(b"V\x00\x00\x00\x08\xff\xff\xff\xff")
+assert null_function_call_response.result_len == -1
+assert null_function_call_response.result == b""
+
 = copy data response and request
 
 copyin_response = CopyInResponse(b"\x47\x00\x00\x00\x0f\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00")

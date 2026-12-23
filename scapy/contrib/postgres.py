@@ -607,8 +607,12 @@ class FunctionCallResponse(_ZeroPadding):
         FieldLenField(
             "len", None, fmt="I", length_of="result", adjust=lambda pkt, x: x + 8
         ),
-        FieldLenField("result_len", None, length_of="result"),
-        StrLenField("result", None, length_from=lambda pkt: pkt.result_len),
+        FieldLenField("result_len", None, fmt="i", length_of="result"),
+        StrLenField(
+            "result",
+            None,
+            length_from=lambda pkt: pkt.result_len if pkt.result_len > 0 else 0,
+        ),
     ]
 
 
