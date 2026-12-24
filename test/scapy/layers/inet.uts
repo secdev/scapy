@@ -784,6 +784,7 @@ test.i2repr("", value) == '7:28:28.70'
 = ICMP timestamp defaults are computed during building
 ~ icmp_timestamp
 from unittest import mock
+from scapy.layers.inet import ICMPTimeStampField
 field = ICMPTimeStampField("timestamp", None)
 assert field.default is None
 packet = ICMP(type=13)
@@ -1050,3 +1051,15 @@ assert ICMPExtension_InterfaceInformation in pkt[ICMP].ext
 assert pkt[ICMP].ext.ifindex == 15
 assert pkt[ICMP].ext.ip4 == "10.10.10.10"
 assert pkt[ICMP].ext.ifname == b"This-is-the-name-of-the-Interface-that-we-are-looking-for-[:-)]"
+
+= ICMP timestamp milliseconds zero-padding
+
+from scapy.layers.inet import ICMPTimeStampField
+field = ICMPTimeStampField("ts_ori", 0)
+assert field.i2repr(None, 3723005) == "1:2:3.005"
+assert field.i2repr(None, 3723050) == "1:2:3.050"
+assert field.i2repr(None, 3723500) == "1:2:3.500"
+
+
+
+
