@@ -505,7 +505,7 @@ class ICMPTimeStampField(IntField):
             sec, milli = divmod(val, 1000)
             min, sec = divmod(sec, 60)
             hour, min = divmod(min, 60)
-            return "%d:%d:%d.%d" % (hour, min, sec, int(milli))
+            return "%d:%d:%d.%03d" % (hour, min, sec, int(milli))
 
     def any2i(self, pkt, val):
         if isinstance(val, str):
