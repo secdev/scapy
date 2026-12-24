@@ -4020,14 +4020,6 @@ else:
             self.ins = self.outs = socket.fromfd(
                 s, socket_domain, socket_type, socket_protocol)
 
-        def readable(self, timeout=0):
-            (ins, _, _) = select.select([self.ins], [], [], timeout)
-            return len(ins) > 0
-
-        def flush(self):
-            while self.readable():
-                self.recv()
-
         def close(self):
             if self.closed:
                 return
