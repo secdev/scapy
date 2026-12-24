@@ -3954,30 +3954,14 @@ if sys.version_info >= (3, 14):
                 warning("Not available on Windows")
                 return
 
-            # Socket
-            try:
-                s = socket.socket(socket_domain, socket_type, socket_protocol)
-            except OSError as ex:
-                raise BluetoothSocketError(
-                    f"Unable to open socket({socket_domain}, {socket_type}, "
-                    f"{socket_protocol})") from ex
+            super(_BluetoothLibcSocket, self).__init__(socket_domain, socket_type, socket_protocol)
 
             # Bind, releasing the descriptor if the channel is refused
             try:
-                s.bind((sock_address.hci_dev, sock_address.hci_channel))
+                self.ins.bind((sock_address.hci_dev, sock_address.hci_channel))
             except OSError as ex:
-                s.close()
+                self.close()
                 raise BluetoothSocketError("Unable to bind") from ex
-
-            self.ins = self.outs = s
-
-        def readable(self, timeout=0):
-            (ins, _, _) = select.select([self.ins], [], [], timeout)
-            return len(ins) > 0
-
-        def flush(self):
-            while self.readable():
-                self.recv()
 else:
     class _BluetoothLibcSocket(SuperSocket):
         def __init__(self, socket_domain, socket_type, socket_protocol, sock_address):
