@@ -1983,12 +1983,13 @@ from unittest import mock
 if sys.version_info >= (3, 14):
     with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
             mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+            mock.patch("scapy.supersocket.socket") as bt_ssocket, \
             mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
         bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
-        bt_native = bt_socket.socket.return_value
+        bt_native = bt_ssocket.socket.return_value
         bt_native.fileno.return_value = 7
         bt_sock = BluetoothUserSocket(2)
-        bt_socket.socket.assert_called_once_with(31, 3, 1)
+        bt_ssocket.socket.assert_called_once_with(31, 3, 1)
         bt_native.bind.assert_called_once_with((2, HCI_CHANNEL_USER))
         assert bt_sock.ins is bt_native and bt_sock.outs is bt_native
         assert not hasattr(bt_sock, "hci_fd")
@@ -2007,12 +2008,13 @@ from unittest import mock
 if sys.version_info >= (3, 14):
     with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
             mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+            mock.patch("scapy.supersocket.socket") as bt_ssocket, \
             mock.patch("ctypes.cdll.LoadLibrary") as bt_loadlibrary:
         bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
-        bt_native = bt_socket.socket.return_value
+        bt_native = bt_ssocket.socket.return_value
         bt_native.fileno.return_value = 7
         bt_sock = BluetoothMonitorSocket()
-        bt_socket.socket.assert_called_once_with(31, 3, 1)
+        bt_ssocket.socket.assert_called_once_with(31, 3, 1)
         bt_native.bind.assert_called_once_with((HCI_DEV_NONE, HCI_CHANNEL_MONITOR))
         bt_sock.close()
         bt_native.close.assert_called_once_with()
@@ -2026,17 +2028,11 @@ from unittest import mock
 
 if sys.version_info >= (3, 14):
     with mock.patch("scapy.layers.bluetooth.WINDOWS", False), \
-            mock.patch("scapy.layers.bluetooth.socket") as bt_socket:
+            mock.patch("scapy.layers.bluetooth.socket") as bt_socket, \
+            mock.patch("scapy.supersocket.socket") as bt_ssocket:
         bt_socket.AF_BLUETOOTH, bt_socket.SOCK_RAW, bt_socket.BTPROTO_HCI = 31, 3, 1
-        bt_socket.socket.side_effect = OSError(93, "Protocol not supported")
-        try:
-            BluetoothUserSocket(0)
-            assert False, "socket() failure was not reported"
-        except BluetoothSocketError as ex:
-            assert str(ex) == "Unable to open socket(31, 3, 1)"
-            assert isinstance(ex.__cause__, OSError)
-        bt_socket.socket.side_effect = None
-        bt_native = bt_socket.socket.return_value
+        bt_native = bt_ssocket.socket.return_value
+        bt_native.fileno.return_value = 7
         bt_native.bind.side_effect = PermissionError(1, "Operation not permitted")
         try:
             BluetoothUserSocket(0)

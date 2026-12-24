@@ -14,7 +14,6 @@ Bluetooth layers, sockets and send/receive functions.
 
 import socket
 import struct
-import select
 import sys
 
 try:
@@ -3954,7 +3953,7 @@ if sys.version_info >= (3, 14):
                 warning("Not available on Windows")
                 return
 
-            super(_BluetoothLibcSocket, self).__init__(socket_domain, socket_type, socket_protocol)
+            super().__init__(socket_domain, socket_type, socket_protocol)
 
             # Bind, releasing the descriptor if the channel is refused
             try:
