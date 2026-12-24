@@ -101,14 +101,36 @@ class ScapyColoredFormatter(logging.Formatter):
 
 
 if WINDOWS:
-    # colorama is bundled within IPython, but
-    # logging.StreamHandler will be overwritten when called,
-    # so we can't wait for IPython to call it
-    try:
-        import colorama
-        colorama.init()
-    except ImportError:
-        pass
+    # If VT support isn't enabled, we need to enable colorama
+    # now. (reason being that colorama is bundled within IPython, but
+    # logging.StreamHandler will be overwritten when called, so we can't
+    # wait for IPython to call it)
+    import ctypes
+    import ctypes.wintypes
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING = 4
+
+    # https://learn.microsoft.com/en-us/windows/console/getconsolemode
+    GetConsoleMode = ctypes.windll.kernel32.GetConsoleMode
+    GetConsoleMode.argtypes = [
+        ctypes.wintypes.HANDLE,
+        ctypes.wintypes.LPDWORD,
+    ]
+    GetConsoleMode.restype = ctypes.wintypes.BOOL
+
+    # https://learn.microsoft.com/en-us/windows/console/getstdhandle
+    mode = ctypes.wintypes.DWORD()
+    GetConsoleMode(ctypes.windll.kernel32.GetStdHandle(0xfffffff5), mode)
+
+    # If VT Processing is off, we need colorama
+    if mode.value & ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0:
+        try:
+            import colorama
+            colorama.just_fix_windows_console()
+        except AttributeError:
+            colorama.init()
+        except ImportError:
+            pass
+
 
 # get Scapy's master logger
 log_scapy = logging.getLogger("scapy")

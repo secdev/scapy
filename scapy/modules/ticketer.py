@@ -60,6 +60,7 @@ from scapy.layers.kerberos import (
     EncTicketPart,
     EncryptedData,
     EncryptionKey,
+    HostAddress,
     KRB_CRED,
     KRB_Ticket,
     KerberosClient,

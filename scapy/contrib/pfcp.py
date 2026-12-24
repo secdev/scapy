@@ -215,6 +215,7 @@ IEType = {
     158: "Paging Policy Indicator",
     159: "APN/DNN",
     160: "3GPP Interface Type",
+    186: "PFCPSEReq-Flags",
 }
 
 CauseValues = {
@@ -1549,12 +1550,20 @@ class IE_UE_IP_Address(IE_Base):
     name = "IE UE IP Address"
     ie_type = 93
     fields_desc = IE_Base.fields_desc + [
-        XBitField("spare", 0, 5),
+        XBitField("spare", 0, 1),
+        BitField("IP6PL", 0, 1),
+        BitField("CHV6", 0, 1),
+        BitField("CHV4", 0, 1),
+        BitField("IPv6D", 0, 1),
         BitField("SD", 0, 1),  # source or dest
         BitField("V4", 0, 1),
         BitField("V6", 0, 1),
         ConditionalField(IPField("ipv4", 0), lambda x: x.V4 == 1),
         ConditionalField(IP6Field("ipv6", 0), lambda x: x.V6 == 1),
+        ConditionalField(ByteField("ipv6_prefix_delegation_bits", 0),
+                         lambda x: x.IPv6D == 1),
+        ConditionalField(ByteField("ipv6_prefix_length", 0),
+                         lambda x: x.IP6PL == 1),
         ExtraDataField("extra_data"),
     ]
 
@@ -2254,6 +2263,19 @@ class IE_3GPP_InterfaceType(IE_Base):
     ]
 
 
+class IE_PFCPSEReqFlags(IE_Base):
+    name = "IE PFCPSEReq-Flags"
+    ie_type = 186
+    fields_desc = IE_Base.fields_desc + [
+        XBitField("spare", None, 4),
+        BitField("EPRI", 0, 1),
+        BitField("HRSBOM", 0, 1),
+        BitField("SUMPC", 0, 1),
+        BitField("RESTI", 0, 1),
+        ExtraDataField("extra_data"),
+    ]
+
+
 class IE_EnterpriseSpecific(IE_Base):
     name = "Enterpise Specific"
     ie_type = None
@@ -2432,6 +2454,7 @@ ietypecls = {
     158: IE_PagingPolicyIndicator,
     159: IE_APN_DNN,
     160: IE_3GPP_InterfaceType,
+    186: IE_PFCPSEReqFlags,
 }
 
 
