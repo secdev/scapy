@@ -129,6 +129,10 @@ def BER_len_enc(ll, size=0):
 
 def BER_len_dec(s):
     # type: (bytes) -> Tuple[int, bytes]
+    if not s:
+        raise BER_Decoding_Error(
+            "BER_len_dec: got empty string", remaining=s
+        )
     tmp_len = s[0]
     if not tmp_len & 0x80:
         return tmp_len, s[1:]
@@ -257,6 +261,11 @@ def BER_tagging_dec(s,  # type: bytes
                         remaining=s)
                 else:
                     real_tag = ber_id
+            if not s:
+                raise BER_Decoding_Error(
+                    "BER_tagging_dec: missing length after tag 0x%.02x (%s)"
+                    % (ber_id, _fname),
+                    remaining=s)
             l, s = BER_len_dec(s)
     return real_tag, s
 

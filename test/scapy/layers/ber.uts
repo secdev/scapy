@@ -513,3 +513,30 @@ class ExtraPkt(ASN1_Packet):
 # BER enc swallows unknown kwargs; round-trip still works.
 assert raw(ExtraPkt(n=7)) == b"\x02\x01\x07"
 ExtraPkt(raw(ExtraPkt(n=7))).n.val == 7
+
+= BER_len_dec / explicit tag with no length
+def _raises_ber_decoding_error(fn):
+    try:
+        fn()
+        return False
+    except BER_Decoding_Error:
+        return True
+
+assert _raises_ber_decoding_error(lambda: BER_len_dec(b""))
+assert _raises_ber_decoding_error(
+    lambda: BER_tagging_dec(b"\xa0", explicit_tag=0xA0),
+)
+assert _raises_ber_decoding_error(
+    lambda: X509_ExtCRLDistributionPoints(b"\x30\x03\x30\x01\xa0"),
+)
+
+= truncated X509 CRLDistributionPoints extension raises BER_Decoding_Error
+import base64
+from scapy.layers.x509 import X509_ExtCRLDistributionPoints
+# cRLDistributionPoints extnValue holds one DistributionPoint truncated right
+# after its explicit [0] tag (no length octet left).
+cert_trunc = base64.b64decode("MIIBxTCCAS6gAwIBAgIUPd9SOJF07OL8hONonxoaLdqhtIIwDQYJKoZIhvcNAQELBQAwDzENMAsGA1UEAwwEdGVzdDAeFw0yNjEyMTUxNTQ0MDBaFw0yNjEyMTYxNTQ0MDBaMA8xDTALBgNVBAMMBHRlc3QwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBAOaDClfW/30RbSITbXobyjDq8K3DUo8liMxv9HYr/apWW7Pj1AAX0h6k2X69D+Vifb57uvxQQTbln8dlWT8HEy+mD+uXMoLHDPDST6j5vcdp7OEN4eRt205gT+jUsfjLxwJ5t8D7+Dj87DhLyFhVi08G2TnOGQ/C2+i3N7ze4bZNAgMBAAGjHjAcMAwGA1UdEwEB/wQCMAAwDAYDVR0fBAUwAzABoDANBgkqhkiG9w0BAQsFAAOBgQDFYzNGTkByOWqZBYiTw8+JC8HbrHqk5DTkhJ4V3wKAAZtABRp6B+0A0QXPcAjrHxkMvuxQZ4VSPoyuTDo54MkgoG8HAc94guBU1j69/2+hwSvhsRYJA3Y791MVy/qcG85nV4Y6aB6uEOc/8KmORLHEULOLhL0uXrPIKaqCLvUkBA==")
+assert _raises_ber_decoding_error(lambda: X509_Cert(cert_trunc))
+# the intact certificate still parses
+cert_ok = base64.b64decode("MIIB4jCCAUugAwIBAgIUPd9SOJF07OL8hONonxoaLdqhtIIwDQYJKoZIhvcNAQELBQAwDzENMAsGA1UEAwwEdGVzdDAeFw0yNjEyMTUxNTQ0MDBaFw0yNjEyMTYxNTQ0MDBaMA8xDTALBgNVBAMMBHRlc3QwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBAOaDClfW/30RbSITbXobyjDq8K3DUo8liMxv9HYr/apWW7Pj1AAX0h6k2X69D+Vifb57uvxQQTbln8dlWT8HEy+mD+uXMoLHDPDST6j5vcdp7OEN4eRt205gT+jUsfjLxwJ5t8D7+Dj87DhLyFhVi08G2TnOGQ/C2+i3N7ze4bZNAgMBAAGjOzA5MAwGA1UdEwEB/wQCMAAwKQYDVR0fBCIwIDAeoBygGoYYaHR0cDovL2V4YW1wbGUuY29tL2EuY3JsMA0GCSqGSIb3DQEBCwUAA4GBAMVjM0ZOQHI5apkFiJPDz4kLwduseqTkNOSEnhXfAoABm0AFGnoH7QDRBc9wCOsfGQy+7FBnhVI+jK5MOjngySCgbwcBz3iC4FTWPr3/b6HBK+GxFgkDdjv3UxXL+pwbzmdXhjpoHq4Q5z/wqY5EscRQs4uEvS5es8gpqoIu9SQE")
+assert X509_Cert(cert_ok).tbsCertificate.extensions[1].extnID.val == "2.5.29.31"
