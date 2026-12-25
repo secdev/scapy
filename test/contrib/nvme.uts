@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# This file is part of Scapy
+# See https://scapy.net/ for more information
+
+# NVMe/TCP tests — see scapy.contrib.nvme
+
++ NVMe/TCP unit tests
+
+= NVMe/TCP - import and constants
+
+from scapy.contrib.nvme import NVMeTCP, NVMeTCPICReq, NVMeTCPICResp
+from scapy.contrib.nvme import NVMeTCPH2CTerm, NVMeTCPC2HTerm
+from scapy.contrib.nvme import NVMeTCPCapsuleCmd, NVMeTCPCapsuleResp
+from scapy.contrib.nvme import NVMeTCPR2T, NVMeTCPH2CData, NVMeTCPC2HData
+from scapy.contrib.nvme import NVMeCommand, NVMeCompletion, NVMeSgl
+from scapy.contrib.nvme import NVMeSglKeyed, NVMeSglField
+from scapy.contrib.nvme import nvme_tcp_pdu_types, nvme_tcp_hlen
+from scapy.contrib.nvme import nvme_admin_opcodes, nvme_nvme_opcodes
+
+nvme_tcp_pdu_types[0x04] == "CapsuleCmd" and nvme_tcp_pdu_types[0x07] == "C2HData"
+
+= NVMe/TCP - header length table
+
+nvme_tcp_hlen[0x00] == 128 and nvme_tcp_hlen[0x04] == 72 and nvme_tcp_hlen[0x06] == 24
+
+= NVMe/TCP - opcode name tables
+
+nvme_admin_opcodes[0x7f] == "Fabrics" and nvme_nvme_opcodes[0x02] == "Read"
+
+= ICReq - build
+
+p = NVMeTCP() / NVMeTCPICReq(pfv=1, hpda=2, maxr2t=3)
+raw(p)[:8] == b"\x00\x00\x80\x00\x80\x00\x00\x00"
+
+= ICReq - total length is 128 bytes
+
+p = NVMeTCP() / NVMeTCPICReq(pfv=1, hpda=2, maxr2t=3)
+len(raw(p)) == 128
+
+= ICReq - dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPICReq(pfv=1, hpda=2, maxr2t=3)))
+p.pdu_type == 0 and isinstance(p.payload, NVMeTCPICReq) and p.payload.pfv == 1 and p.payload.hpda == 2 and p.payload.maxr2t == 3
+
+= ICReq - digest flag bits
+
+p = NVMeTCPICReq(hdr_digest=1, data_digest=1)
+raw(p)[3] == 0x03 and NVMeTCPICReq(raw(p)).data_digest == 1
+
+= ICResp - build
+
+p = NVMeTCP() / NVMeTCPICResp(pfv=1, cpda=2, maxdata=4096)
+raw(p)[:8] == b"\x01\x00\x80\x00\x80\x00\x00\x00" and len(raw(p)) == 128
+
+= ICResp - dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPICResp(pfv=1, cpda=2, maxdata=4096)))
+isinstance(p.payload, NVMeTCPICResp) and p.payload.cpda == 2 and p.payload.maxdata == 4096
+
+= H2CTerm - build
+
+p = NVMeTCP() / NVMeTCPH2CTerm(fes=1, fei=2)
+raw(p) == b"\x02\x00\x18\x00\x18\x00\x00\x00" + b"\x01\x00" + b"\x02\x00\x00\x00" + b"\x00" * 10
+
+= C2HTerm - build
+
+p = NVMeTCP() / NVMeTCPC2HTerm(fes=3, fei=4)
+raw(p) == b"\x03\x00\x18\x00\x18\x00\x00\x00" + b"\x03\x00" + b"\x04\x00\x00\x00" + b"\x00" * 10
+
+= H2CTerm - fatal error status enum
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPH2CTerm(fes=5, fei=6)))
+p.payload.fes == 5 and p.payload.fei == 6
+
+= CapsuleCmd - bare command keeps pdo at 0
+
+p = NVMeTCP() / NVMeTCPCapsuleCmd(sqe=NVMeCommand(opcode=0x7f, cid=0x201, nsid=4))
+raw(p)[:8] == b"\x04\x00\x48\x00\x48\x00\x00\x00" and len(raw(p)) == 72
+
+= CapsuleCmd - command with data offsets it at hlen
+
+p = NVMeTCP() / NVMeTCPCapsuleCmd(sqe=NVMeCommand()) / Raw(b"\xaa" * 16)
+raw(p)[:8] == b"\x04\x00\x48\x48\x58\x00\x00\x00" and len(raw(p)) == 88
+
+= CapsuleCmd - connect capsule header golden bytes
+
+p = NVMeTCP() / NVMeTCPCapsuleCmd(sqe=NVMeCommand(opcode=0x7f, cid=0x101, nsid=1, cdw10=4)) / Raw(b"\x00" * 1024)
+raw(p)[:8] == b"\x04\x00\x48\x48\x48\x04\x00\x00"
+
+= CapsuleCmd - connect submission queue entry golden bytes
+
+p = NVMeTCP() / NVMeTCPCapsuleCmd(sqe=NVMeCommand(opcode=0x7f, cid=0x101, nsid=1, cdw10=4))
+raw(p.payload.sqe)[0:8] == b"\x7f\x00\x01\x01\x01\x00\x00\x00" and len(raw(p.payload.sqe)) == 64
+
+= CapsuleCmd - dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPCapsuleCmd(sqe=NVMeCommand(opcode=0x7f, cid=0x101, nsid=1, cdw10=4))))
+isinstance(p.payload, NVMeTCPCapsuleCmd) and p.payload.sqe.opcode == 0x7f and p.payload.sqe.cid == 0x101 and p.payload.sqe.nsid == 1
+
+= SQE - psdt and fuse flag bits
+
+p = NVMeCommand(opcode=0x7f, psdt=1, fuse=1, cid=1, nsid=1)
+raw(p)[1] == 0x41 and NVMeCommand(raw(p)).psdt == 1 and NVMeCommand(raw(p)).fuse == 1
+
+= SQE - cdw10 to cdw15 are little-endian
+
+p = NVMeCommand(opcode=2, cid=1, nsid=1, cdw10=0x11223344, cdw15=0x55667788)
+raw(p)[40:44] == b"\x44\x33\x22\x11" and raw(p)[60:64] == b"\x88\x77\x66\x55"
+
+= SQE - SGL data block golden bytes
+
+p = NVMeSgl(addr=0, length=1024, descriptor_type=0, descriptor_subtype=1)
+raw(p) == b"\x00" * 8 + b"\x00\x04\x00\x00" + b"\x00\x00\x00" + b"\x01"
+
+= SQE - SGL keyed data block golden bytes
+
+p = NVMeSglKeyed(addr=0x500000002, length=512, key=0x1234, descriptor_subtype=0)
+raw(p) == b"\x02\x00\x00\x00\x05\x00\x00\x00" + b"\x00\x02\x00" + b"\x34\x12\x00\x00" + b"\x40"
+
+= SQE - SGL slot dissection picks the keyed form
+
+p = NVMeCommand(raw(NVMeCommand(opcode=1, cid=7, nsid=1, sgl=NVMeSglKeyed(addr=0x500000002, length=512, key=0x1234))))
+isinstance(p.sgl, NVMeSglKeyed) and p.sgl.addr == 0x500000002 and p.sgl.length == 512 and p.sgl.key == 0x1234
+
+= SQE - SGL slot dissection keeps the data block form
+
+p = NVMeCommand(raw(NVMeCommand(opcode=2, cid=8, nsid=1, sgl=NVMeSgl(addr=0x1000, length=64, descriptor_subtype=1))))
+isinstance(p.sgl, NVMeSgl) and p.sgl.addr == 0x1000 and p.sgl.length == 64 and p.sgl.descriptor_subtype == 1
+
+= CapsuleResp - golden bytes
+
+p = NVMeTCP() / NVMeTCPCapsuleResp(cqe=NVMeCompletion(dword0=0x00010002, cid=0x101))
+raw(p) == b"\x05\x00\x18\x00\x18\x00\x00\x00" + b"\x02\x00\x01\x00" + b"\x00\x00\x00\x00" + b"\x00\x00" + b"\x00\x00" + b"\x01\x01" + b"\x00\x00"
+
+= CapsuleResp - dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPCapsuleResp(cqe=NVMeCompletion(dword0=0x00010002, cid=0x101))))
+isinstance(p.payload, NVMeTCPCapsuleResp) and p.payload.cqe.dword0 == 0x00010002 and p.payload.cqe.cid == 0x101
+
+= CQE - status word is little-endian
+
+p = NVMeCompletion(dnr=1, sct=1, sc=0x80)
+raw(p)[14:16] == b"\x00\x83"
+
+= CQE - status word round trip
+
+p = NVMeCompletion(raw(NVMeCompletion(dnr=1, sct=1, sc=0x80)))
+p.dnr == 1 and p.sct == 1 and p.sc == 0x80 and p.m == 0 and p.p == 0
+
+= CQE - phase tag bit
+
+p = NVMeCompletion(p=1, sc=1)
+raw(p)[14:16] == b"\x03\x00" and NVMeCompletion(raw(p)).p == 1 and NVMeCompletion(raw(p)).sc == 1
+
+= C2HData - zero length still offsets data at hlen
+
+p = NVMeTCP() / NVMeTCPC2HData(cid=0x2e1, ttag=0, data_offset=0, data_length=0)
+raw(p) == b"\x07\x00\x18\x18\x18\x00\x00\x00" + b"\xe1\x02" + b"\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= C2HData - data success and last flag bits
+
+p = NVMeTCP(pdu_type=0x07, data_last=1, data_success=1) / NVMeTCPC2HData()
+raw(p)[1] == 0x0c and NVMeTCP(raw(p)).data_last == 1 and NVMeTCP(raw(p)).data_success == 1
+
+= C2HData - with data
+
+p = NVMeTCP() / NVMeTCPC2HData(cid=0x158, data_offset=0, data_length=64) / Raw(b"\xbb" * 64)
+raw(p)[:8] == b"\x07\x00\x18\x18\x58\x00\x00\x00" and len(raw(p)) == 88
+
+= C2HData - with data dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPC2HData(cid=0x158, data_offset=0, data_length=64) / Raw(b"\xbb" * 64)))
+isinstance(p.payload, NVMeTCPC2HData) and p.payload.cid == 0x158 and p.payload.data_length == 64 and len(raw(p.payload.payload)) == 64
+
+= H2CData - with data
+
+p = NVMeTCP() / NVMeTCPH2CData(cid=0x15c, data_offset=0, data_length=2048) / Raw(b"\xcc" * 2048)
+raw(p)[:8] == b"\x06\x00\x18\x18\x18\x08\x00\x00" and len(raw(p)) == 2072
+
+= R2T - build
+
+p = NVMeTCP(pdo=24) / NVMeTCPR2T(cid=1, ttag=2, r2t_offset=3, r2t_length=4)
+raw(p) == b"\x09\x00\x18\x18\x18\x00\x00\x00" + b"\x01\x00" + b"\x02\x00" + b"\x03\x00\x00\x00" + b"\x04\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= R2T - dissection round trip
+
+p = NVMeTCP(raw(NVMeTCP() / NVMeTCPR2T(cid=1, ttag=2, r2t_offset=3, r2t_length=4)))
+isinstance(p.payload, NVMeTCPR2T) and p.payload.ttag == 2 and p.payload.r2t_offset == 3 and p.payload.r2t_length == 4
+
+= NVMeTCP - pdu type is derived from the payload class
+
+raw(NVMeTCP() / NVMeTCPC2HData())[0] == 7 and raw(NVMeTCP() / NVMeTCPCapsuleResp())[0] == 5
+
+= NVMeTCP - explicit header fields are preserved
+
+p = NVMeTCP(pdu_type=0x04, hlen=96, pdo=96, plen=128) / NVMeTCPCapsuleCmd(sqe=NVMeCommand())
+raw(p)[:8] == b"\x04\x00\x60\x60\x80\x00\x00\x00"
+
+= NVMeTCP - unknown pdu type dissects to Raw
+
+p = NVMeTCP(b"\x0a\x00\x18\x00\x18\x00\x00\x00" + b"\x00" * 16)
+p.pdu_type == 0x0a and NVMeTCPCapsuleCmd not in p
+
+= TCP binding - destination port 4420
+
+p = IP() / TCP(dport=4420) / (NVMeTCP() / NVMeTCPICReq())
+q = IP(bytes(p))
+NVMeTCP in q[TCP] and isinstance(q[TCP].payload, NVMeTCP)
+
+= TCP binding - source port 4420
+
+p = IP() / TCP(sport=4420, dport=40001) / (NVMeTCP() / NVMeTCPCapsuleResp())
+q = IP(bytes(p))
+NVMeTCP in q[TCP]
