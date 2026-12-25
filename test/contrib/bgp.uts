@@ -727,6 +727,22 @@ assert m.getlayer(BGPUpdate, 2).nlri[0].sprintf("%prefix%") == "10.233.0.22/32"
 p = BGP(raw(BGPHeader()/BGPUpdate()))
 assert BGPHeader in p and BGPUpdate in p
 
+= BGPUpdate - Modify a dissected packet
+m = BGP(b'\xff' * 16 + b'\x00&\x02\x00\x00\x00\x0b@\x01\x01\x00@\x03\x04\n\x00\x00\x01\x18\xc0\x00\x02')
+m.path_attr[1].type_flags = 0xc0
+m.nlri = [BGPNLRI_IPv4(prefix="198.51.100.0/24")]
+assert raw(m) == b'\xff' * 16 + b'\x00&\x02\x00\x00\x00\x0b@\x01\x01\x00\xc0\x03\x04\n\x00\x00\x01\x18\xc63d'
+
+= BGPUpdate - Explicit lengths
+assert raw(BGPUpdate(withdrawn_routes_len=0, path_attr_len=0)) == b'\x00\x00\x00\x00'
+
+= BGPPathAttr - Explicit length
+assert raw(BGPPathAttr(type_flags=0x40, type_code=1, attr_len=5, attribute=BGPPAOrigin(origin=2))) == b'@\x01\x05\x02'
+
+= BGPPathAttr - Default flags
+assert raw(BGPPathAttr(type_flags=None, type_code=1, attribute=BGPPAOrigin(origin=2))) == b'@\x01\x01\x02'
+assert raw(BGPPathAttr(type_flags=None, type_code=6)) == b'@\x06\x00'
+
 = BGPUpdate - NLRI bounds do not survive a failed parse
 def make_update(nlri):
     marker = b"\xff" * 16
