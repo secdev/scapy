@@ -14,7 +14,7 @@ Bluetooth layers, sockets and send/receive functions.
 
 import socket
 import struct
-import select
+import sys
 
 try:
     import ctypes
@@ -3944,75 +3944,85 @@ else:
         pass
 
 
-class _BluetoothLibcSocket(SuperSocket):
-    def __init__(self, socket_domain, socket_type, socket_protocol, sock_address):
-        # type: (int, int, int, sockaddr_hci) -> None
-        if WINDOWS:
-            warning("Not available on Windows")
-            return
-        # Python socket and bind implementations do not allow us to pass down
-        # the correct parameters. We must call libc functions directly via
-        # ctypes.
-        if ctypes is None:
-            raise Scapy_Exception("ctypes is not available")
-        sockaddr_hcip = ctypes.POINTER(sockaddr_hci)
-        from ctypes.util import find_library
-        libc = ctypes.cdll.LoadLibrary(find_library("c"))
+if sys.version_info >= (3, 14):
+    # Python 3.14+ binds the HCI channel natively (gh-70145): no libc needed.
+    class _BluetoothLibcSocket(SuperSocket):
+        def __init__(self, socket_domain, socket_type, socket_protocol, sock_address):
+            # type: (int, int, int, sockaddr_hci) -> None
+            if WINDOWS:
+                warning("Not available on Windows")
+                return
 
-        socket_c = libc.socket
-        socket_c.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int)
-        socket_c.restype = ctypes.c_int
+            super().__init__(socket_domain, socket_type, socket_protocol)
 
-        bind = libc.bind
-        bind.argtypes = (ctypes.c_int,
-                         ctypes.POINTER(sockaddr_hci),
-                         ctypes.c_int)
-        bind.restype = ctypes.c_int
+            # Bind, releasing the descriptor if the channel is refused
+            try:
+                self.ins.bind((sock_address.hci_dev, sock_address.hci_channel))
+            except OSError as ex:
+                self.close()
+                raise BluetoothSocketError("Unable to bind") from ex
+else:
+    class _BluetoothLibcSocket(SuperSocket):
+        def __init__(self, socket_domain, socket_type, socket_protocol, sock_address):
+            # type: (int, int, int, sockaddr_hci) -> None
+            if WINDOWS:
+                warning("Not available on Windows")
+                return
+            # Python socket and bind implementations do not allow us to pass down
+            # the correct parameters. We must call libc functions directly via
+            # ctypes.
+            if ctypes is None:
+                raise Scapy_Exception("ctypes is not available")
+            sockaddr_hcip = ctypes.POINTER(sockaddr_hci)
+            from ctypes.util import find_library
+            libc = ctypes.cdll.LoadLibrary(find_library("c"))
 
-        # Socket
-        s = socket_c(socket_domain, socket_type, socket_protocol)
-        if s < 0:
-            raise BluetoothSocketError(
-                f"Unable to open socket({socket_domain}, {socket_type}, "
-                f"{socket_protocol})")
+            socket_c = libc.socket
+            socket_c.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int)
+            socket_c.restype = ctypes.c_int
 
-        # Bind
-        r = bind(s, sockaddr_hcip(sock_address), sizeof(sock_address))
-        if r != 0:
-            raise BluetoothSocketError("Unable to bind")
+            bind = libc.bind
+            bind.argtypes = (ctypes.c_int,
+                             ctypes.POINTER(sockaddr_hci),
+                             ctypes.c_int)
+            bind.restype = ctypes.c_int
 
-        self.hci_fd = s
-        self.ins = self.outs = socket.fromfd(
-            s, socket_domain, socket_type, socket_protocol)
+            # Socket
+            s = socket_c(socket_domain, socket_type, socket_protocol)
+            if s < 0:
+                raise BluetoothSocketError(
+                    f"Unable to open socket({socket_domain}, {socket_type}, "
+                    f"{socket_protocol})")
 
-    def readable(self, timeout=0):
-        (ins, _, _) = select.select([self.ins], [], [], timeout)
-        return len(ins) > 0
+            # Bind
+            r = bind(s, sockaddr_hcip(sock_address), sizeof(sock_address))
+            if r != 0:
+                raise BluetoothSocketError("Unable to bind")
 
-    def flush(self):
-        while self.readable():
-            self.recv()
+            self.hci_fd = s
+            self.ins = self.outs = socket.fromfd(
+                s, socket_domain, socket_type, socket_protocol)
 
-    def close(self):
-        if self.closed:
-            return
+        def close(self):
+            if self.closed:
+                return
 
-        # Properly close socket so we can free the device
-        from ctypes.util import find_library
-        libc = ctypes.cdll.LoadLibrary(find_library("c"))
+            # Properly close socket so we can free the device
+            from ctypes.util import find_library
+            libc = ctypes.cdll.LoadLibrary(find_library("c"))
 
-        close = libc.close
-        close.restype = ctypes.c_int
-        self.closed = True
-        if hasattr(self, "outs"):
-            if not hasattr(self, "ins") or self.ins != self.outs:
-                if self.outs and (WINDOWS or self.outs.fileno() != -1):
-                    close(self.outs.fileno())
-        if hasattr(self, "ins"):
-            if self.ins and (WINDOWS or self.ins.fileno() != -1):
-                close(self.ins.fileno())
-        if hasattr(self, "hci_fd"):
-            close(self.hci_fd)
+            close = libc.close
+            close.restype = ctypes.c_int
+            self.closed = True
+            if hasattr(self, "outs"):
+                if not hasattr(self, "ins") or self.ins != self.outs:
+                    if self.outs and (WINDOWS or self.outs.fileno() != -1):
+                        close(self.outs.fileno())
+            if hasattr(self, "ins"):
+                if self.ins and (WINDOWS or self.ins.fileno() != -1):
+                    close(self.ins.fileno())
+            if hasattr(self, "hci_fd"):
+                close(self.hci_fd)
 
 
 class BluetoothUserSocket(_BluetoothLibcSocket):
