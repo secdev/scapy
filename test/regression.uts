@@ -940,6 +940,22 @@ except:
 
 = Test sane function
 sane(b"A\x00\xFFB") == "A..B"
+assert sane(b"") == ""
+assert sane(b"", color=True) == ""
+all_bytes = bytes(range(256))
+expected_plain = "".join(chr(i) if 32 <= i < 127 else "." for i in range(256))
+assert sane(all_bytes) == expected_plain
+assert sane(bytearray(all_bytes)) == expected_plain
+conf_color_theme = conf.color_theme
+try:
+    conf.color_theme = BlackAndWhite()
+    assert sane(all_bytes, color=True) == expected_plain
+    conf.color_theme = ColorOnBlackTheme()
+    np = conf.color_theme.not_printable(".")
+    expected_color = "".join(chr(i) if 32 <= i < 127 else np for i in range(256))
+    assert sane(all_bytes, color=True) == expected_color
+finally:
+    conf.color_theme = conf_color_theme
 
 = Test lhex function
 assert lhex(42) == "0x2a"
@@ -969,6 +985,31 @@ try:
     _test()
 finally:
     conf.interactive = False
+
+= Test hexdump function
+conf_color_theme = conf.color_theme
+try:
+    conf.color_theme = BlackAndWhite()
+    assert hexdump(b"", dump=True) == ""
+    assert hexdump(b"A", dump=True) == "0000  41                                               A"
+    assert hexdump(b"\x00\x1f ~\x7f\xff", dump=True) == "0000  00 1F 20 7E 7F FF                                .. ~.."
+    exact16 = bytes(range(0x41, 0x51))
+    assert hexdump(exact16, dump=True) == "0000  41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50  ABCDEFGHIJKLMNOP"
+    multi = exact16 + b"\x00\x01Z"
+    assert hexdump(multi, dump=True) == (
+        "0000  41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50  ABCDEFGHIJKLMNOP\n"
+        "0010  00 01 5A                                         ..Z"
+    )
+    pkt = Ether(src="00:01:02:03:04:05", dst="ff:ff:ff:ff:ff:ff")
+    assert hexdump(pkt, dump=True) == "0000  FF FF FF FF FF FF 00 01 02 03 04 05 90 00        .............."
+    large = b"\x41" * 0x10001
+    large_lines = hexdump(large, dump=True).split("\n")
+    assert large_lines[-1] == "10000  41                                               A"
+    conf.color_theme = ColorOnBlackTheme()
+    np = conf.color_theme.not_printable(".")
+    assert hexdump(b"A\x00B", dump=True) == "0000  41 00 42                                         A%sB" % np
+finally:
+    conf.color_theme = conf_color_theme
 
 = Test linehexdump function
 conf_color_theme = conf.color_theme
