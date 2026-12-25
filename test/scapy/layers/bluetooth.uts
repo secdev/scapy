@@ -402,6 +402,12 @@ cmd_raw_data = raw(
         min_ce=1, max_ce=0xffff))
 assert expected_cmd_raw_data == cmd_raw_data
 
+= PIN Code Request Reply and Remote OOB Data Request Reply Commands
+p = HCI_Cmd_PIN_Code_Request_Reply(bd_addr="00:11:22:33:44:55")
+assert raw(p) == hex_bytes("55443322110007" + "00" * 16)
+p = HCI_Cmd_Remote_OOB_Data_Request_Reply(bd_addr="00:11:22:33:44:55")
+assert raw(p) == hex_bytes("554433221100" + "00" * 32)
+
 = Deprecated 'handle' alias still resolves to connection_handle (backward compat)
 # The Connection_Handle field was renamed handle -> connection_handle; the old
 # name stays usable via deprecated_fields (construct kwarg + attribute read),
