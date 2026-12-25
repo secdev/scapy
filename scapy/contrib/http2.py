@@ -2109,12 +2109,13 @@ class H2Frame(packet.Packet):
         return response, session
 
     @classmethod
-    def http_upgrade_response(cls, response):
+    def http_upgrade_response(cls, response, request=None):
         """Check a server's opening-handshake response for HTTP_Client.
 
         Used by ``HTTP_Client.upgrade(response, H2Frame)``. Returns the
         stream state of the upgraded connection, and raises when the
-        server's answer is not a valid h2c handshake.
+        server's answer is not a valid h2c handshake. ``request`` is
+        unused: no part of an h2c answer derives from it.
         """
         # RFC7540 sect 3.2 - the response must confirm the protocol switch.
         if (
