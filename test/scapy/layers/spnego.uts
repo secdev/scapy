@@ -114,6 +114,43 @@ assert tok.token.mechListMIC.value.SeqNum == 0
 clictx, tok, status = clissp.GSS_Init_sec_context(clictx, tok)
 assert status == GSS_S_COMPLETE, status
 assert tok is None
+assert clictx.verified_mic
+
+= SPNEGOSSP - SSP negotiation + tampered mechListMIC
+
+% The initiator must check the mechListMIC of the acceptor.
+
+srvssp = SPNEGOSSP(
+    [
+        KerberosSSP(),
+        NTLMSSP(IDENTITIES={"User1": MD4le("Password123!")})
+    ],
+    SUPPORT_LATE_FALLBACK=False,
+)
+clissp = SPNEGOSSP(
+    [
+        NTLMSSP(UPN="User1", PASSWORD="Password123!"),
+    ],
+    SUPPORT_LATE_FALLBACK=False,
+)
+
+clictx, tok, status = clissp.GSS_Init_sec_context(None)
+srvctx, tok, status = srvssp.GSS_Accept_sec_context(None, tok)
+clictx, tok, status = clissp.GSS_Init_sec_context(clictx, tok)
+assert clictx.state == SPNEGOSSP.STATE.MICONLY
+srvctx, tok, status = srvssp.GSS_Accept_sec_context(srvctx, tok)
+assert status == GSS_S_COMPLETE, status
+
+# INJECT FAULT: tamper with the mechListMIC here, and make sure that the client doesn't let it go through.
+tok.token.mechListMIC.value.Checksum = 0x4141414141414141
+
+try:
+    clissp.GSS_Init_sec_context(clictx, tok)
+    assert False, "Should have rejected the mechListMIC !"
+except ValueError:
+    pass
+
+assert not clictx.verified_mic
 
 = SPNEGOSSP - SSP negotiation + mechListMIC - NegTokenInit2
 
