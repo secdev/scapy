@@ -882,16 +882,20 @@ _dhcp6_geoconf_what = {
 
 class DHCP6OptGeoConfElement(Packet):
     fields_desc = [ByteField("CAtype", 0),
-                   FieldLenField("CAlength", None, length_of="CAvalue"),
+                   FieldLenField("CAlength", None, length_of="CAvalue",
+                                 fmt="B"),
                    StrLenField("CAvalue", "",
                                length_from=lambda pkt: pkt.CAlength)]
+
+    def extract_padding(self, s):
+        return b"", s
 
 
 class DHCP6OptGeoConf(_DHCP6OptGuessPayload):  # RFC 4776
     name = "DHCP6 Option - Civic Location"
     fields_desc = [ShortEnumField("optcode", 36, dhcp6opts),
                    FieldLenField("optlen", None, length_of="ca_elts",
-                                 adjust=lambda x: x + 3),
+                                 adjust=lambda pkt, x: x + 3),
                    ByteEnumField("what", 2, _dhcp6_geoconf_what),
                    StrFixedLenField("country_code", "FR", 2),
                    PacketListField("ca_elts", [], DHCP6OptGeoConfElement,
