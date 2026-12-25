@@ -912,8 +912,8 @@ class LDAP_ModifyDNRequest(ASN1_Packet):
     ASN1_root = ASN1F_SEQUENCE(
         LDAPDN("entry", ""),
         LDAPDN("newrdn", ""),
-        ASN1F_BOOLEAN("deleteoldrdn", ASN1_BOOLEAN(False)),
-        ASN1F_optional(LDAPDN("newSuperior", None, implicit_tag=0xA0)),
+        ASN1F_BOOLEAN("deleteoldrdn", False),
+        ASN1F_optional(LDAPDN("newSuperior", None, implicit_tag=0x80)),
         implicit_tag=ASN1_Class_LDAP.ModifyDNRequest,
     )
 

@@ -152,6 +152,18 @@ assert LDAP_BindRequest in response
 = LDAP Assembly - SASL reassembly waits for a complete BER length
 assert LDAP_SASL_Buffer.tcp_reassemble(bytes.fromhex("30840000"), {}, None) is None
 
+= LDAP_ModifyDNRequest build and dissection
+
+pkt = LDAP_ModifyDNRequest()
+assert bytes(pkt) == b'l\x07\x04\x00\x04\x00\x01\x01\x00'
+
+data = b'l\x1a\x04\tcn=a,dc=x\x04\x04cn=b\x01\x01\x00\x80\x04dc=y'
+pkt = LDAP_ModifyDNRequest(entry="cn=a,dc=x", newrdn="cn=b", newSuperior="dc=y")
+assert bytes(pkt) == data
+pkt = LDAP_ModifyDNRequest(data)
+assert pkt.entry.val == b"cn=a,dc=x" and pkt.newrdn.val == b"cn=b"
+assert pkt.newSuperior.val == b"dc=y"
+
 + CLDAP tests
 
 = Basic CLDAP dissection & build test
