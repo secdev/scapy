@@ -25,6 +25,16 @@ r = raw(IPOption_Timestamp(flg=0, length=8))
 r
 assert r == b'D\x08\t\x00\x00\x00\x00\x00'
 
+= IPOption_Timestamp with several timestamp and address slots
+~ IP options
+raw_opt = b'D\x14\x05\x01' + bytes(range(16))
+o = IPOption_Timestamp(raw_opt)
+assert o.internet_address == '0.1.2.3' and o.timestamp == 0x04050607
+assert o.extra_entries == bytes(range(8, 16))
+assert not o.payload
+assert raw(o) == raw_opt
+assert raw(IPOption_Timestamp(flg=0, extra_entries=b'\x00' * 8)) == b'D\x10\t\x00' + b'\x00' * 12
+
 = IP options individual dissection
 ~ IP options
 io = IPOption(b"\x00")
