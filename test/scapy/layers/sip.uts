@@ -1,0 +1,220 @@
+% SIP regression tests for Scapy
+
+############
+############
++ SIP
+
+= TCPSession - dissect SIP
+~ sip
+
+load_layer("sip")
+
+import os
+
+pkts = [
+    IP()/UDP(sport=5060, dport=5060)/Raw(load=b'OPTIONS sip:example.net SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-a1\r\nMax-Forwards: 70\r\nFrom: <sip:alice@example.org>;tag=f1\r\nTo: <sip:bob@example.net>\r\nCall-ID: call-a@example.net\r\nCSeq: 1 OPTIONS\r\nAllow: INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER\r\nAccept: application/sdp\r\nSupported: 100rel, timer\r\nContent-Length: 0\r\n\r\n'),
+]
+a = sniff(offline=pkts)
+
+assert SIPRequest in a[0]
+assert a[0].Via == [(b"Via", b"SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-a1")]
+assert a[0].Max_Forwards == [(b"Max-Forwards", b"70")]
+assert a[0].From == [(b"From", b"<sip:alice@example.org>;tag=f1")]
+assert a[0].To == [(b"To", b"<sip:bob@example.net>")]
+assert a[0].Call_ID == [(b"Call-ID", b"call-a@example.net")]
+assert a[0].Cseq == [(b"CSeq", b"1 OPTIONS")]
+assert a[0].Allow == [(b"Allow", b"INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER")]
+assert a[0].Accept == [(b"Accept", b"application/sdp")]
+assert a[0].Supported == [(b"Supported", b"100rel, timer")]
+assert a[0].Content_Length == [(b"Content-Length", b"0")]
+
+= TCPSession - Invalid Content-Length
+~ tcp
+
+pkts = [
+    IP()/TCP(dport=5060, seq=1)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nContent-Length: bad\r\nFr'),
+    IP()/TCP(dport=5060, seq=60)/Raw(load=b'om: <sip:alice@example.com>;tag=123\r\n\r\n'),
+]
+a = sniff(offline=pkts, session=TCPSession)
+
+assert len(a) == 1
+assert SIPRequest in a[0]
+assert a[0].From == [(b"From", b"<sip:alice@example.com>;tag=123")]
+
+= UDP - Invalid Short Content-Length
+~ sip
+
+pkts = [
+    IP()/UDP(sport=5060, dport=5060)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nL: bad\r\nFrom: <sip:alice@example.com>;tag=123\r\n\r\n'),
+]
+a = sniff(offline=pkts)
+
+assert len(a) == 1
+assert SIPRequest in a[0]
+assert a[0].From == [(b"From", b"<sip:alice@example.com>;tag=123")]
+
+= UDP sniffing
+~ sip
+
+pkts = [
+    IP()/UDP(sport=5060, dport=5060)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nL: 0\r\nFrom: <sip:alice@example.com>;tag=123\r\n\r\n'),
+]
+a = sniff(offline=pkts)
+
+a[0].show
+assert len(a) == 1
+assert SIPRequest in a[0]
+assert a[0].From == [(b"From", b"<sip:alice@example.com>;tag=123")]
+
+= Unknown header
+~ sip
+
+pkts = [
+    IP()/UDP(sport=9999, dport=5060)/Raw(load=b'INVITE sip:bob@example.com SIP/2.0\r\nContent-Length: 0\r\nX-custom-header: <sip:alice@example.com>;tag=123\r\n\r\n'),
+]
+a = sniff(offline=pkts)
+
+assert SIPRequest in a[0]
+assert len(a[0].Unknown_Headers) == 1
+assert len(a[0].Unknown_Headers["x_custom_header"]) == 1
+assert a[0].Unknown_Headers["x_custom_header"] == [(b"X-custom-header", b"<sip:alice@example.com>;tag=123")]
+
+= SIP Construction
+
+pkt = (
+    SIP()
+    / SIPRequest(
+        Method=b"INVITE",
+        Request_URI=b"sip:bob@example.com",
+        Via=[
+            (None, b"SIP/2.0/UDP client.example.com"),
+            (None, b"SIP/2.0/TCP proxy.example.com"),
+        ],
+        Call_ID=[
+            (None, b"abc123@example.com"),
+        ],
+        Unknown_Headers={
+            "x_custom": [
+                (b"X-Custom", b"value1"),
+                (b"X-Custom", b"value2"),
+            ]
+        },
+    )
+    / Raw(load=b"test")
+)
+
+wire = raw(pkt)
+
+assert b"INVITE sip:bob@example.com SIP/2.0\r\n" in wire
+assert b"Via: SIP/2.0/UDP client.example.com\r\n" in wire
+assert b"Via: SIP/2.0/TCP proxy.example.com\r\n" in wire
+assert b"X-Custom: value1\r\n" in wire
+assert b"X-Custom: value2\r\n" in wire
+assert b"Content-Length: 4\r\n" in wire
+assert wire.endswith(b"\r\n\r\ntest")
+
+= SIP Response
+
+RESPONSE = (
+    b"SIP/2.0 200 OK\r\n"
+    b"Via: SIP/2.0/UDP server.example.com\r\n"
+    b"Call-ID: abc123@example.com\r\n"
+    b"CSeq: 1 INVITE\r\n"
+    b"Content-Length: 0\r\n"
+    b"\r\n"
+)
+
+pkt = SIP(RESPONSE)
+
+assert pkt.haslayer(SIPResponse)
+
+response = pkt[SIPResponse]
+
+assert response.SIP_Version == b"SIP/2.0"
+assert response.Status_Code == b"200"
+assert response.Reason_Phrase == b"OK"
+
+= TCPSession - Concantenated Requessts
+
+load_layer("sip")
+m1 = b"OPTIONS sip:example.net SIP/2.0\r\nVia: SIP/2.0/TCP 192.0.2.10:5060;branch=z9hG4bK-tcp1\r\nMax-Forwards: 70\r\nFrom: <sip:alice@example.org>;tag=f1\r\nTo: <sip:bob@example.net>\r\nCall-ID: tcp@example.org\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+
+m2 = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP 192.0.2.10:5060;branch=z9hG4bK-tcp1\r\nFrom: <sip:bob@example.org>;tag=f1\r\nTo: <sip:alice@example.net>;tag=t1\r\nCall-ID: tcp@example.org\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+
+pkts = [
+    IP()/TCP(dport=5060, ack=1, seq=1, flags="PA")/Raw(m1+m2),
+]
+a = sniff(offline=pkts, session=TCPSession)
+
+assert len(a) == 1
+assert SIPRequest in a[0]
+assert a[0][SIPRequest].To == [(b"To", b"<sip:bob@example.net>")]
+assert SIPResponse in a[0]
+assert a[0][SIPResponse].To == [(b"To", b"<sip:alice@example.net>;tag=t1")]
+
+= TCPSession - Concantenated Requessts
+
+load_layer("sip")
+m1 = b"OPTIONS sip:example.net SIP/2.0\r\nVia: SIP/2.0/TCP 192.0.2.10:5060;branch=z9hG4bK-tcp1\r\nMax-Forwards: 70\r\nFrom: <sip:alice@example.org>;tag=f1\r\nTo: <sip:bob@example.net>\r\nCall-ID: tcp@example.org\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+
+= SIP Roundtrip
+
+INVITE = (
+    b"INVITE sip:bob@example.com SIP/2.0\r\n"
+    b"Via: SIP/2.0/UDP client.example.com;branch=z9hG4bK1\r\n"
+    b"Via: SIP/2.0/TCP proxy.example.com;branch=z9hG4bK2\r\n"
+    b"via: SIP/2.0/TCP proxy.example.com;branch=z9hG4bK2\r\n"
+    b"Max-Forwards: 70\r\n"
+    b"From: <sip:alice@example.com>;tag=123\r\n"
+    b"From: <sip:alice@example.com>;tag=124\r\n"
+    b"To: <sip:bob@example.com>\r\n"
+    b"Call-ID: abc123@example.com\r\n"
+    b"CSeq: 1 INVITE\r\n"
+    b"X-Custom: first\r\n"
+    b"X-Custom: second\r\n"
+    b"Content-Length: 4\r\n"
+    b"\r\n"
+    b"test"
+)
+
+pkt = SIP(INVITE)
+
+rebuilt = raw(pkt)
+
+assert rebuilt == INVITE
+
+= SIP - Modify headers
+
+INVITE = (
+    b"INVITE sip:bob@example.com SIP/2.0\r\n"
+    b"Via: SIP/2.0/UDP client.example.com;branch=z9hG4bK1\r\n"
+    b"Via: SIP/2.0/TCP proxy.example.com;branch=z9hG4bK2\r\n"
+    b"via: SIP/2.0/TCP proxy.example.com;branch=z9hG4bK2\r\n"
+    b"Max-Forwards: 70\r\n"
+    b"From: <sip:alice@example.com>;tag=123\r\n"
+    b"From: <sip:alice@example.com>;tag=124\r\n"
+    b"To: <sip:bob@example.com>\r\n"
+    b"Call-ID: abc123@example.com\r\n"
+    b"CSeq: 1 INVITE\r\n"
+    b"X-Custom: first\r\n"
+    b"X-Custom: second\r\n"
+    b"Content-Length: 4\r\n"
+    b"\r\n"
+    b"test"
+)
+
+pkt = SIP(INVITE)
+
+request = pkt[SIPRequest]
+
+request.Via = [
+    (b"Via", b"SIP/2.0/UDP modified.example.com;branch=z9hG4bK1"),
+    (b"Via", b"SIP/2.0/TCP proxy.example.com;branch=z9hG4bK2"),
+]
+
+rebuilt = raw(request)
+parsed = SIP(rebuilt)[SIPRequest]
+
+assert request.Via == parsed.Via
+assert b"client.example.com" not in rebuilt
+assert rebuilt.count(b"Via") == 2
