@@ -62,6 +62,35 @@ with no_debug_dissector():
     p = IPv6(raw(IPv6()/UDP()/Raw(load="somedata")))
     assert p.chksum == 0x45cb
 
+= in6_chksum matches in6_pseudoheader on standard, extension header and scoped packets
+
+from scapy.base_classes import _ScopedIP
+
+def _in6_chksum_ref(nh, u, p):
+    ph6 = in6_pseudoheader(nh, u, len(p))
+    return checksum(raw(ph6) + p)
+
+hao_opt = IPv6ExtHdrDestOpt(options=[HAO(hoa="2001:db8::beef")])
+pkts = [
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/TCP()/Raw(b"A" * 100),
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/UDP()/Raw(b"A" * 101),
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/ICMPv6EchoRequest(data=b"B" * 33),
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/IPv6ExtHdrRouting(addresses=["2001:db8::a", "2001:db8::b"], segleft=2)/TCP()/Raw(b"C" * 7),
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/IPv6ExtHdrRouting(addresses=["2001:db8::a"], segleft=0)/UDP()/Raw(b"D" * 8),
+    IPv6(src="2001:db8::1", dst="2001:db8::2")/hao_opt/UDP()/Raw(b"E" * 9),
+    IPv6(src="fe80::1%lo", dst="fe80::2%lo")/UDP()/Raw(b"F" * 10),
+    IPv6(src="2001:db8::1", dst="2001:db8::/127")/UDP()/Raw(b"G"),
+]
+for pkt in pkts:
+    up = pkt[TCP] if TCP in pkt else pkt[UDP] if UDP in pkt else pkt[ICMPv6EchoRequest]
+    payload = raw(up)
+    nh = 6 if TCP in pkt else 17 if UDP in pkt else 58
+    assert in6_chksum(nh, up, payload) == _in6_chksum_ref(nh, up, payload)
+
+assert isinstance(pkts[6].src, _ScopedIP)
+assert isinstance(pkts[7].dst, Net6)
+assert in6_chksum(17, IPv6(src="fe80::1%lo")/UDP(), b"x") == in6_chksum(17, IPv6(src="fe80::1")/UDP(), b"x")
+
 ########### IPv6ExtHdrRouting Class ###########################
 
 = IPv6ExtHdrRouting Class - No address - build
