@@ -143,6 +143,22 @@ class LabelTLVField(StrField):
         return s[tmp_len:], self.m2i(pkt, s[:tmp_len])
 
 
+class OptionalLabelTLVField(LabelTLVField):
+    def i2m(self, pkt, x):
+        if x is None:
+            return b""
+        return super().i2m(pkt, x)
+
+    def getfield(self, pkt, s):
+        # RFC 5036 3.5.10 and 3.5.11: the Label TLV is optional. pkt.len does
+        # not count the 4 bytes of the message type and length. Label TLV types
+        # are Generic (0x0200), ATM (0x0201) and Frame Relay (0x0202).
+        if (len(pkt.original) - len(s) >= pkt.len + 4 or
+                s[:2] not in (b"\x02\x00", b"\x02\x01", b"\x02\x02")):
+            return s, None
+        return super().getfield(pkt, s)
+
+
 # 3.4.3. Address List TLV
 
 class AddressTLVField(StrField):
@@ -402,8 +418,8 @@ class LDPLabelWM(_LDP_Packet):
                    XBitField("type", 0x0402, 15),
                    ShortField("len", None),
                    IntField("id", 0),
-                   MayEnd(FecTLVField("fec", None)),
-                   LabelTLVField("label", 0)]
+                   FecTLVField("fec", None),
+                   OptionalLabelTLVField("label", 0)]
 
 # 3.5.11. Label Release Message
 
@@ -415,7 +431,7 @@ class LDPLabelRelM(_LDP_Packet):
                    ShortField("len", None),
                    IntField("id", 0),
                    FecTLVField("fec", None),
-                   LabelTLVField("label", 0)]
+                   OptionalLabelTLVField("label", 0)]
 
 # 3.1. LDP PDUs
 

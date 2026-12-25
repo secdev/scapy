@@ -49,6 +49,39 @@ assert raw(pkt)[8:] == b'\x01\x00\x00\x19\x02\x00\x01\x18\n\x01\x02\x02\x00\x01\
 pkt = LDPLabelMM(raw(pkt))
 assert pkt.fec == [('10.1.2.0', 24), ('10.128.0.0', 9), ('0.0.0.0', 0), ('192.168.1.1', 32)]
 
+= Optional Label TLV in Label Withdraw and Label Release
+keepalive = bytes.fromhex("0201000400000002")
+fec = "000000010100000702000118c0a802"
+label_tlv = "0200000400000010"
+for cls, msg_type in ((LDPLabelWM, "0402"), (LDPLabelRelM, "0403")):
+    without = bytes.fromhex(msg_type + "000f" + fec)
+    with_label = bytes.fromhex(msg_type + "0017" + fec + label_tlv)
+    for data, label in ((without, None), (with_label, 16)):
+        pkt = cls(data)
+        assert pkt.label == label
+        assert LDPKeepAlive not in pkt
+        pkt = cls(data + keepalive)
+        assert pkt.label == label
+        assert pkt[LDPKeepAlive].id == 2
+
+= Build Label Withdraw and Label Release with and without a Label TLV
+for cls, msg_type in ((LDPLabelWM, "0402"), (LDPLabelRelM, "0403")):
+    without = bytes.fromhex(msg_type + "000f" + fec)
+    assert raw(cls(id=1, fec=[("192.168.2.0", 24)], label=None)) == without
+    assert raw(cls()) == bytes.fromhex(msg_type + "000c000000000200000400000000")
+    pkt = cls(without)
+    pkt.id = 5
+    assert raw(pkt) == without[:4] + bytes.fromhex("00000005") + without[8:]
+
+= A Status TLV in a Label Withdraw or Label Release is not read as the label
+status_tlv = "0300000a00000024000000010402"
+for cls, msg_type in ((LDPLabelWM, "0402"), (LDPLabelRelM, "0403")):
+    assert cls(bytes.fromhex(msg_type + "001d" + fec + status_tlv)).label is None
+
+= Dissect a Label Withdraw and Label Release cut before the Label TLV
+for cls, msg_type in ((LDPLabelWM, "0402"), (LDPLabelRelM, "0403")):
+    assert cls(bytes.fromhex(msg_type + "0017" + fec)).label is None
+
 = LDP over UDP dissection
 load_contrib("ldp")
 pkt = IP()/UDP(sport=646, dport=646)/LDP()/LDPHello()
