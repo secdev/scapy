@@ -38,6 +38,7 @@ import traceback
 import warnings
 import zlib
 
+from scapy import VERSION
 from scapy.config import conf
 from scapy.consts import DARWIN, OPENBSD, WINDOWS
 from scapy.data import MTU, DLT_EN10MB, DLT_RAW
@@ -2555,7 +2556,14 @@ class RawPcapNgWriter(GenericRawPcapWriter):
         # Section Length
         block_shb += struct.pack(self.endian + "q", -1)
 
-        self.f.write(self.build_block(block_type, block_shb))
+        # Add shb_userappl option
+        scapy_name_version = ("Scapy " + VERSION).encode("utf-8")
+        opts = struct.pack(self.endian + "HH", 4, len(scapy_name_version))
+        # Pad Option Value to 32 bits
+        opts += self._add_padding(scapy_name_version)
+        opts += struct.pack(self.endian + "HH", 0, 0)
+
+        self.f.write(self.build_block(block_type, block_shb, options=opts))
 
     def _write_block_idb(self,
                          linktype,  # type: int
