@@ -75,3 +75,23 @@ p = UDP(b'\x04\x00\x0e\xc8\x00\x29\x72\x31\x20\x44\x05\x21\x00\x00\x00\x01\x00\x
 assert p[BFD].flags.A
 assert p[BFD].optional_auth is not None
 assert isinstance(p[BFD].optional_auth, OptionalAuth)
+
+= BFD with OptionalAuth [Simple Password Auth] does not consume trailing bytes
+
+raw_pkt = raw(BFD(flags="A", optional_auth=OptionalAuth(auth_type=1, auth_key=b"pw"))) + b"EXTRA"
+p = BFD(raw_pkt)
+assert p[OptionalAuth].auth_len == 5
+assert p[OptionalAuth].auth_key == b"pw"
+assert raw(p[OptionalAuth].payload) == b"EXTRA"
+
+= BFD OptionalAuth [Reserved / short auth_len]
+
+p0 = OptionalAuth(b"\x00\x05\x01abcd")
+assert p0.auth_len == 5
+assert p0.auth_key == b"ab"
+assert raw(p0.payload) == b"cd"
+
+p_short = OptionalAuth(b"\x01\x02\x01abc")
+assert p_short.auth_len == 2
+assert p_short.auth_key == b""
+assert raw(p_short.payload) == b"abc"

@@ -87,7 +87,11 @@ class OptionalAuth(Packet):
             [
                 (
                     StrFixedLenField(
-                        "auth_key", "", length_from=lambda pkt: pkt.auth_len
+                        "auth_key",
+                        "",
+                        length_from=lambda pkt: (
+                            None if pkt.auth_len is None else max(0, pkt.auth_len - 3)
+                        ),
                     ),
                     lambda pkt: pkt.auth_type == 0,
                 ),
@@ -103,7 +107,11 @@ class OptionalAuth(Packet):
                 ),
             ],
             StrFixedLenField(
-                "auth_key", "password", length_from=lambda pkt: pkt.auth_len
+                "auth_key",
+                "password",
+                length_from=lambda pkt: (
+                    None if pkt.auth_len is None else max(0, pkt.auth_len - 3)
+                ),
             ),
         ),
     ]
