@@ -33,7 +33,10 @@ from scapy.layers.tls.automaton import _TLSAutomaton
 from scapy.layers.tls.cert import PrivKeyRSA, PrivKeyECDSA, PrivKeyEdDSA, CertList
 from scapy.layers.tls.basefields import _tls_version
 from scapy.layers.tls.session import tlsSession
-from scapy.layers.tls.crypto.groups import _tls_named_groups
+from scapy.layers.tls.crypto.groups import (
+    _tls_hybrid_kem_groups,
+    _tls_named_groups,
+)
 from scapy.layers.tls.extensions import (
     TLS_Ext_Cookie,
     TLS_Ext_EarlyDataIndicationTicket,
@@ -848,6 +851,15 @@ class TLSServerAutomaton(_TLSAutomaton):
         usable_suites = get_usable_ciphersuites(self.cur_pkt.ciphers, kx)
         c = usable_suites[0]
         group = next(iter(self.cur_session.tls13_client_pubshares))
+        server_kse = KeyShareEntry(group=group)
+
+        # draft-ietf-tls-ecdhe-mlkem-05 sect 4.2 - the server share of a
+        # hybrid group is an encapsulation to the client's key. Compute it
+        # now, as the ServerHello may be built before it gets this session.
+        if server_kse.group in _tls_hybrid_kem_groups:
+            client_share = self.cur_session.tls13_client_pubshares[group]
+            server_kse.key_exchange = client_share.encapsulate()[0]
+
         ext = [TLS_Ext_SupportedVersion_SH(version="TLS 1.3")]
         if (psk_identity and obfuscated_age and psk_key_exchange_mode):
             s = self.cur_session
@@ -858,7 +870,6 @@ class TLSServerAutomaton(_TLSAutomaton):
                 # 0: "psk_ke"
                 # 1: "psk_dhe_ke"
                 if psk_key_exchange_mode == 1:
-                    server_kse = KeyShareEntry(group=group)
                     ext += TLS_Ext_KeyShare_SH(server_share=server_kse)
                 ext += TLS_Ext_PreSharedKey_SH(selected_identity=0)
             else:
@@ -868,20 +879,18 @@ class TLSServerAutomaton(_TLSAutomaton):
                 if resumption_psk is None:
                     # We did not find a ticket matching the one provided in the
                     # ClientHello. We fallback to a regular 1-RTT handshake
-                    server_kse = KeyShareEntry(group=group)
                     ext += [TLS_Ext_KeyShare_SH(server_share=server_kse)]
                 else:
                     # 0: "psk_ke"
                     # 1: "psk_dhe_ke"
                     if psk_key_exchange_mode == 1:
-                        server_kse = KeyShareEntry(group=group)
                         ext += [TLS_Ext_KeyShare_SH(server_share=server_kse)]
 
                     ext += [TLS_Ext_PreSharedKey_SH(selected_identity=0)]
                     self.cur_session.tls13_psk_secret = resumption_psk
         else:
             # Standard Handshake
-            ext += TLS_Ext_KeyShare_SH(server_share=KeyShareEntry(group=group))
+            ext += TLS_Ext_KeyShare_SH(server_share=server_kse)
 
         if self.cur_session.sid is not None:
             p = TLS13ServerHello(cipher=c, sid=self.cur_session.sid, ext=ext)

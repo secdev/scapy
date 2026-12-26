@@ -263,7 +263,7 @@ send_data = cipher_suite_code = version = None
 def run_tls_test_client(send_data=None, cipher_suite_code=None, version=None,
                         client_auth=False, key_update=False, stop_server=True,
                         session_ticket_file_out=None, session_ticket_file_in=None,
-                        verify_server=False):
+                        verify_server=False, curve=None):
     print("Loading client...")
     mycert = scapy_path("/test/scapy/layers/tls/pki/cli_cert.pem") if client_auth else None
     mykey = scapy_path("/test/scapy/layers/tls/pki/cli_key.pem") if client_auth else None
@@ -282,10 +282,13 @@ def run_tls_test_client(send_data=None, cipher_suite_code=None, version=None,
                                verify_server=verify_server)
     elif version == "0304":
         ch = TLS13ClientHello(ciphers=int(cipher_suite_code, 16))
+        kwargs = {}
+        if curve:
+            kwargs = {"curve": curve, "supported_groups": [curve]}
         t = TLSClientAutomaton(client_hello=ch, data=commands, version="tls13", debug=4, mycert=mycert, mykey=mykey,
                                session_ticket_file_in=session_ticket_file_in,
                                session_ticket_file_out=session_ticket_file_out,
-                               verify_server=verify_server)
+                               verify_server=verify_server, **kwargs)
     else:
         ch = TLSClientHello(version=int(version, 16), ciphers=int(cipher_suite_code, 16))
         t = TLSClientAutomaton(client_hello=ch, data=commands, debug=4, mycert=mycert, mykey=mykey,
@@ -297,7 +300,8 @@ def run_tls_test_client(send_data=None, cipher_suite_code=None, version=None,
     return t.final_reason
 
 def test_tls_client(suite, version, curve=None, cookie=False, client_auth=False,
-                    key_update=False, sess_in_out=False, sigalgo="rsa", verify_server=False):
+                    key_update=False, sess_in_out=False, sigalgo="rsa", verify_server=False,
+                    client_curve=None):
     msg = ("TestC_%s_data" % suite).encode()
     # Run server
     q_ = Queue()
@@ -328,7 +332,8 @@ def test_tls_client(suite, version, curve=None, cookie=False, client_auth=False,
             final_reason = run_tls_test_client(msg, suite, version, client_auth, key_update, session_ticket_file_in=file_sess,
                                                stop_server=True, verify_server=verify_server)
         else:
-            final_reason = run_tls_test_client(msg, suite, version, client_auth, key_update, verify_server=verify_server)
+            final_reason = run_tls_test_client(msg, suite, version, client_auth, key_update, verify_server=verify_server,
+                                               curve=client_curve)
     except Exception as ex:
         final_reason = Bunch(atmt_origfunc=ex)
     # Check the final reason
@@ -414,6 +419,14 @@ test_tls_client("1305", "0304")
 ~ crypto_advanced
 
 test_tls_client("1305", "0304", curve="x448")
+
+= Testing TLS server and client with TLS 1.3 and hybrid ECDHE-MLKEM groups
+~ crypto_advanced
+
+from scapy.layers.tls.crypto import groups
+if groups.mlkem is not None:
+    for group in ["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"]:
+        test_tls_client("1301", "0304", client_curve=group)
 
 = Testing TLS server and client with TLS 1.3 and a retry
 ~ crypto_advanced
