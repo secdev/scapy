@@ -25,6 +25,15 @@ ofm = OFPTEchoRequest()
 s = raw(ofm)
 isinstance(OpenFlow(s), OFPTEchoRequest)
 
+= OFPMatch(), explicit wildcards
+assert raw(OFPMatch(wildcards1="NW_TOS", wildcards2="IN_PORT+DL_VLAN"))[:4] == b'\x00/\xff\x03'
+assert raw(OFPMatch(wildcards1=0, wildcards2=0))[:4] == b'\x00\x0f\xff\x00'
+
+= OFPMatch(), modify a dissected packet
+ofm = OFPTFlowMod(raw(OFPTFlowMod(match=OFPMatch(in_port=1, nw_src='10.0.0.0', nw_src_mask=8))))
+ofm.match.in_port = 2
+assert raw(ofm) == raw(OFPTFlowMod(match=OFPMatch(in_port=2, nw_src='10.0.0.0', nw_src_mask=8)))
+
 = OFPTFlowMod(), check codes and defaults values
 ofm = OFPTFlowMod(cmd='OFPFC_DELETE', out_port='CONTROLLER', flags='CHECK_OVERLAP+EMERG')
 assert ofm.cmd == 3
