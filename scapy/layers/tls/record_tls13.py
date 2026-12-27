@@ -47,14 +47,16 @@ class TLSInnerPlaintext(_GenericTLSSessionInheritance):
         if len(s) < 1:
             raise Exception("Invalid InnerPlaintext (too short).")
 
+        # RFC8446 sect 5.4 - "the receiving implementation scans the field
+        # from the end toward the beginning until it finds a non-zero octet"
         tmp_len = len(s) - 1
-        if s[-1] != b"\x00":
+        if s[-1] != 0:
             msg_len = tmp_len
         else:
             n = 1
-            while s[-n] != b"\x00" and n < tmp_len:
+            while n <= tmp_len and s[-n] == 0:
                 n += 1
-            msg_len = tmp_len - n
+            msg_len = len(s) - n
         self.fields_desc[0].length_from = lambda pkt: msg_len
 
         self.type = struct.unpack("B", s[msg_len:msg_len + 1])[0]

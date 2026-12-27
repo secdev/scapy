@@ -212,6 +212,32 @@ assert len(t3.auth_tag) == 16
 assert t3.auth_tag == b'\xbf\x02S\xfeQu\xbe\x89\x8eu\x0e\xdcS7\r+'
 
 
+= Reading TLS 1.3 session - TLS13 record padding
+from scapy.layers.tls.record import TLSApplicationData
+from scapy.layers.tls.record_tls13 import TLS13, TLSInnerPlaintext
+
+# 'HELLO' as application data, followed by the content type and 4 padding bytes
+padded = clean("17 03 03 00 0a 48 45 4c 4c 4f 17 00 00 00 00")
+t = TLS13(padded)
+assert t.inner.type == 0x17
+assert isinstance(t.inner.msg[0], TLSApplicationData)
+assert t.inner.msg[0].data == b"HELLO"
+assert t.inner.pad == b"\x00" * 4
+
+# Same record without padding
+unpadded = clean("17 03 03 00 06 48 45 4c 4c 4f 17")
+t = TLS13(unpadded)
+assert t.inner.type == 0x17
+assert isinstance(t.inner.msg[0], TLSApplicationData)
+assert t.inner.msg[0].data == b"HELLO"
+assert t.inner.pad == b""
+
+# A record that holds nothing but the content type and its padding
+t = TLS13(clean("17 03 03 00 03 16 00 00"))
+assert t.inner.type == 0x16
+assert t.inner.pad == b"\x00\x00"
+
+
 + Decrypt a TLS 1.3 session
 
 
