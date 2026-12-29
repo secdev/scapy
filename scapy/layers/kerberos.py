@@ -5060,7 +5060,7 @@ class KerberosSSP(SSP):
             "RecvSealKeyUsage",
             "RecvSignKeyUsage",
             # client-only
-            "ClientTime",  # authenticator ctime/cusec, checked in the AP-REP
+            "ClientTime",
             # server-only
             "UPN",
             "PAC",
