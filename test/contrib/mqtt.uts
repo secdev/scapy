@@ -110,6 +110,15 @@ assert subscribe.topics[0].length == 4
 assert subscribe.topics[0].topic == b'test'
 assert subscribe.topics[0].QOS == 1
 
+= MQTTSubscribe followed by a PUBLISH packet
+s = raw(MQTT()/MQTTSubscribe(msgid=1, topics=[MQTTTopicQOS(topic='test', QOS=1)]))
+p = raw(MQTT()/MQTTPublish(topic='test', value='hello'))
+d = MQTT(s + p)
+assert len(d[MQTTSubscribe].topics) == 1
+assert d[MQTTSubscribe].topics[0].topic == b'test'
+assert MQTTPublish in d
+assert d[MQTTPublish].value == b'hello'
+
 
 = MQTTSuback, packet instantiation
 sk = MQTT()/MQTTSuback(msgid=1, retcodes=[0])
@@ -123,10 +132,18 @@ suback = MQTT(s)
 assert suback.msgid == 1
 assert suback.retcodes == [0]
 
-s = b'\x90\x03\x00\x01\x00\x01'
+s = b'\x90\x04\x00\x01\x00\x01'
 suback = MQTT(s)
 assert suback.msgid == 1
 assert suback.retcodes == [0, 1]
+
+= MQTTSuback followed by a PUBLISH packet
+s = raw(MQTT()/MQTTSuback(msgid=1, retcodes=[0, 1]))
+p = raw(MQTT()/MQTTPublish(topic='test', value='hello'))
+d = MQTT(s + p)
+assert d[MQTTSuback].retcodes == [0, 1]
+assert MQTTPublish in d
+assert d[MQTTPublish].value == b'hello'
 
 = MQTTUnsubscribe, packet instantiation
 unsb = MQTT()/MQTTUnsubscribe(msgid=1, topics=[MQTTTopic(topic='newtopic',length=0)])
@@ -141,6 +158,15 @@ unsubscribe = MQTT(u)
 assert unsubscribe.msgid == 1
 assert unsubscribe.topics[0].length == 3
 assert unsubscribe.topics[0].topic == b'a/b'
+
+= MQTTUnsubscribe followed by a PUBLISH packet
+u = raw(MQTT()/MQTTUnsubscribe(msgid=2, topics=[MQTTTopic(topic='test')]))
+p = raw(MQTT()/MQTTPublish(topic='test', value='hello'))
+d = MQTT(u + p)
+assert len(d[MQTTUnsubscribe].topics) == 1
+assert d[MQTTUnsubscribe].topics[0].topic == b'test'
+assert MQTTPublish in d
+assert d[MQTTPublish].value == b'hello'
 
 = MQTTUnsuback, packet instantiation
 unsk = MQTT()/MQTTUnsuback(msgid=1)
