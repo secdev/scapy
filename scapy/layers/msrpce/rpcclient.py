@@ -132,12 +132,12 @@ class DCERPC_Client(object):
         self.dcesockargs["transport"] = self.transport
 
     @classmethod
-    def from_smblink(cls, smbcli, smb_kwargs={}, **kwargs):
+    def from_smblink(cls, smbcli, smb_kwargs=None, **kwargs):
         """
         Build a DCERPC_Client from a SMB_Client.smblink directly
         """
         client = DCERPC_Client(DCERPC_Transport.NCACN_NP, **kwargs)
-        sock = client.smbrpcsock = SMB_RPC_SOCKET(smbcli, **smb_kwargs)
+        sock = client.smbrpcsock = SMB_RPC_SOCKET(smbcli, **(smb_kwargs or {}))
         client.sock = DceRpcSocket(
             sock,
             DceRpc5,
@@ -161,7 +161,7 @@ class DCERPC_Client(object):
         port: Optional[int] = None,
         interface=None,
         timeout=5,
-        smb_kwargs={},
+        smb_kwargs=None,
     ):
         """
         Initiate a connection.
@@ -174,6 +174,10 @@ class DCERPC_Client(object):
         :param port: (optional) the port to connect to. (useful for SMB)
         """
         self.sspcontext = None
+        if smb_kwargs is None:
+            smb_kwargs = {}
+        else:
+            smb_kwargs = smb_kwargs.copy()
         smb_kwargs.setdefault("HOST", host)
         if endpoint is None and interface is not None:
             # Figure out the endpoint using the endpoint mapper
@@ -206,7 +210,9 @@ class DCERPC_Client(object):
                     smb_kwargs=smb_kwargs,
                 )
                 if endpoints:
-                    endpoint = endpoints[0].lstrip("\\pipe\\")
+                    endpoint = endpoints[0]
+                    if endpoint.lower().startswith("\\pipe\\"):
+                        endpoint = endpoint[6:]
                 else:
                     return
 
@@ -793,7 +799,7 @@ class DCERPC_Client(object):
         interface: DceRpcInterface,
         port: Optional[int] = None,
         timeout: int = 5,
-        smb_kwargs={},
+        smb_kwargs=None,
     ):
         """
         Asks the Endpoint Mapper what address to use to connect to the interface,
@@ -970,7 +976,7 @@ def get_endpoint(
     ndrendian="little",
     verb=True,
     ssp=None,
-    smb_kwargs={},
+    smb_kwargs=None,
 ):
     """
     Call the endpoint mapper on a remote IP to find an interface

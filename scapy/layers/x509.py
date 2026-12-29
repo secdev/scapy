@@ -1026,11 +1026,15 @@ class X509_AlgorithmIdentifier(ASN1_Packet):
                     # "For all of the OIDs, the parameters MUST be absent."
                     # RFC9881:
                     # "The parameters of these signature algorithms MUST be absent"
+                    # RFC9935:
+                    # "The parameters field of the AlgorithmIdentifier for
+                    # the ML-KEM public key MUST be absent."
                     ASN1F_omit("parameters", None),
                     lambda pkt: (
                         pkt.algorithm.val[:16] == "1.2.840.10045.4."
                         or pkt.algorithm.val in ["1.3.101.112", "1.3.101.113"]
                         or pkt.algorithm.val[:21] == "2.16.840.1.101.3.4.3."
+                        or pkt.algorithm.val[:21] == "2.16.840.1.101.3.4.4."
                     ),
                 ),
                 # RFC5480

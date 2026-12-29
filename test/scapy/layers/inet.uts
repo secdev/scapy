@@ -779,7 +779,9 @@ assert isinstance(pkt, UDP)
 test = ICMPTimeStampField("test", None)
 value = test.any2i("", "07:28:28.07")
 value == 26908070
-test.i2repr("", value) == '7:28:28.70'
+test.i2repr("", value) == '7:28:28.070'
+assert all(test.any2i("", test.i2repr("", v)) == v
+           for v in [0, 26908007, 26908070, 26908700])
 
 = ICMP timestamp defaults are computed during building
 ~ icmp_timestamp

@@ -783,7 +783,7 @@ class PPP_PAP_Request(PPP_PAP):
         ByteEnumField("code", 1, _PPP_paptypes),
         XByteField("id", 0),
         FieldLenField("len", None, fmt="!H", length_of="username",
-                      adjust=lambda pkt, val: val + 6 + len(pkt.password)),
+                      adjust=lambda pkt, val: val + 6 + len(pkt.password or b"")),
         FieldLenField("username_len", None, fmt="B", length_of="username"),
         StrLenField("username", None,
                     length_from=lambda pkt: pkt.username_len),

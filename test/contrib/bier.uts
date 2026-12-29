@@ -20,3 +20,11 @@ p1[IP]
 p2[BIFT]
 p2[BIER]
 p2[IP]
+
+= BIER - IPv6 next protocol (RFC 8296)
+
+p = BIER(length=BIERLength.BIER_LEN_64, BitString=b"\x00" * 8)/IPv6()
+assert p.Proto == 6
+assert isinstance(BIER(raw(p)).payload, IPv6)
+p.Proto = 5
+not isinstance(BIER(raw(p)).payload, IPv6)

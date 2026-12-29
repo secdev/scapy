@@ -700,10 +700,6 @@ class Dot11(Packet):
         BitEnumField("type", 0, 2, ["Management", "Control", "Data",
                                     "Extension"]),
         BitField("proto", 0, 2),
-        ConditionalField(
-            BitEnumField("cfe", 0, 4, _dot11_cfe),
-            lambda pkt: (pkt.type, pkt.subtype) == (1, 6)
-        ),
         MultipleTypeField(
             [
                 (
@@ -720,6 +716,10 @@ class Dot11(Packet):
             FlagsField("FCfield", 0, 8,
                        ["to_DS", "from_DS", "MF", "retry",
                         "pw_mgt", "MD", "protected", "order"])
+        ),
+        ConditionalField(
+            BitEnumField("cfe", 0, 4, _dot11_cfe),
+            lambda pkt: (pkt.type, pkt.subtype) == (1, 6)
         ),
         ConditionalField(
             BitField("FCfield_bw", 0, 3),

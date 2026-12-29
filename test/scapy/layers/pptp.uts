@@ -345,6 +345,15 @@ assert pap_request_pkt[PPP_PAP_Request].password == b'secret_password'
 assert pap_request_pkt[PPP_PAP_Request].summary() in ['PAP-Request username=\'administrator\' password=\'secret_password\'',
                                                       'PAP-Request username=b\'administrator\' password=b\'secret_password\'']
 
+= Test PPP PAP Request without a password
+~ ppp pap pap_request
+assert raw(PPP_PAP_Request()) == b'\x01\x00\x00\x06\x00\x00'
+pap_request = PPP_PAP_Request(id=1, username='guest')
+assert raw(pap_request) == b'\x01\x01\x00\x0b\x05guest\x00'
+pap_request_pkt = PPP_PAP_Request(raw(pap_request))
+assert pap_request_pkt.username == b'guest'
+assert pap_request_pkt.passwd_len == 0 and pap_request_pkt.password == b''
+
 = Test PPP PAP Authenticate-Ack
 ~ ppp pap pap_response pap_ack
 pap_response = PPP() / PPP_PAP(code='Authenticate-Ack', id=42)

@@ -183,7 +183,7 @@ class _ZeroPadding(Packet):
 class SignedIntStrPair(_ZeroPadding):
     name = "Bytes data"
     fields_desc = [
-        FieldLenField("len", 0, fmt="i", length_of="value"),
+        FieldLenField("len", None, fmt="i", length_of="data"),
         StrLenField(
             "data", None, length_from=lambda pkt: pkt.len if pkt.len > 0 else 0
         ),
@@ -607,8 +607,12 @@ class FunctionCallResponse(_ZeroPadding):
         FieldLenField(
             "len", None, fmt="I", length_of="result", adjust=lambda pkt, x: x + 8
         ),
-        FieldLenField("result_len", None, length_of="result"),
-        StrLenField("result", None, length_from=lambda pkt: pkt.result_len),
+        FieldLenField("result_len", None, fmt="i", length_of="result"),
+        StrLenField(
+            "result",
+            None,
+            length_from=lambda pkt: pkt.result_len if pkt.result_len > 0 else 0,
+        ),
     ]
 
 

@@ -286,6 +286,9 @@ if conf.use_pcap:
 
         :param device: the device to open (or filename if offline=True)
         :param offline: if True, reads a pcap, else do a live capture
+        :param buffer_size: the capture buffer size in bytes. If None,
+            libpcap's default is kept. Only used by live captures, and
+            ignored by Winpcap.
         """
 
         def __init__(
@@ -296,6 +299,7 @@ if conf.use_pcap:
             to_ms: int = 100,
             monitor: Optional[bool] = None,
             offline: bool = False,
+            buffer_size: Optional[int] = None,
         ):
             # type: (...) -> None
             self.errbuf = create_string_buffer(PCAP_ERRBUF_SIZE)
@@ -326,6 +330,7 @@ if conf.use_pcap:
                     pcap_set_promisc,
                     pcap_set_timeout,
                     pcap_set_rfmon,
+                    pcap_set_buffer_size,
                     pcap_activate,
                     pcap_statustostr,
                     pcap_geterr,
@@ -340,6 +345,14 @@ if conf.use_pcap:
                     if error:
                         raise OSError(error)
                     log_runtime.error("Could not set snaplen")
+                if buffer_size is not None:
+                    if pcap_set_buffer_size(self.pcap, buffer_size) != 0:
+                        error = decode_locale_str(
+                            bytearray(self.errbuf).strip(b"\x00")
+                        )
+                        if error:
+                            raise OSError(error)
+                        log_runtime.error("Could not set buffer size")
                 if pcap_set_promisc(self.pcap, promisc) != 0:
                     error = decode_locale_str(bytearray(self.errbuf).strip(b"\x00"))
                     if error:
@@ -537,6 +550,8 @@ if conf.use_pcap:
                      promisc=None,  # type: Optional[bool]
                      filter=None,  # type: Optional[str]
                      monitor=None,  # type: Optional[bool]
+                     snaplen=MTU,  # type: int
+                     buffer_size=None,  # type: Optional[int]
                      ):
             # type: (...) -> None
             self.type = type
@@ -551,10 +566,11 @@ if conf.use_pcap:
             self.monitor = monitor
             fd = open_pcap(
                 device=iface,
-                snaplen=MTU,
+                snaplen=snaplen,
                 promisc=self.promisc,
                 to_ms=100,
                 monitor=self.monitor,
+                buffer_size=buffer_size,
             )
             super(L2pcapListenSocket, self).__init__(fd)
             if type == ETH_P_ALL:  # Do not apply any filter if Ethernet type is given  # noqa: E501
@@ -581,7 +597,9 @@ if conf.use_pcap:
                      promisc=None,  # type: Optional[bool]
                      filter=None,  # type: Optional[str]
                      nofilter=0,  # type: int
-                     monitor=None  # type: Optional[bool]
+                     monitor=None,  # type: Optional[bool]
+                     snaplen=MTU,  # type: int
+                     buffer_size=None,  # type: Optional[int]
                      ):
             # type: (...) -> None
             if iface is None:
@@ -593,12 +611,15 @@ if conf.use_pcap:
             else:
                 self.promisc = conf.sniff_promisc
             self.monitor = monitor
+            self.snaplen = snaplen
+            self.buffer_size = buffer_size
             fd = open_pcap(
                 device=iface,
-                snaplen=MTU,
+                snaplen=snaplen,
                 promisc=self.promisc,
                 to_ms=100,
                 monitor=self.monitor,
+                buffer_size=buffer_size,
             )
             super(L2pcapSocket, self).__init__(fd)
             if nofilter:
@@ -662,6 +683,8 @@ if conf.use_pcap:
                     filter=self.filter,
                     promisc=self.promisc,
                     monitor=self.monitor,
+                    snaplen=self.snaplen,
+                    buffer_size=self.buffer_size,
                 )
             sock = self.send_socks[iff]
             fd = sock.pcap_fd

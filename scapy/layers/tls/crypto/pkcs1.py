@@ -136,7 +136,8 @@ class _EncryptAndVerifyRSA(object):
             except UnsupportedAlgorithm:
                 if t != "pkcs" and h != "md5-sha1":
                     raise UnsupportedAlgorithm("RSA verification with %s" % h)
-                self._legacy_verify_md5_sha1(M, S)
+                if not self._legacy_verify_md5_sha1(M, S):
+                    return False
             return True
         except InvalidSignature:
             return False
