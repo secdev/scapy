@@ -278,6 +278,41 @@ for encrypt in (False, True):
     except ValueError as ex:
         assert str(ex) == "LDAP response message ID does not match request !"
 
+= Unprotected LDAP responses are rejected when SASL wrapping is used
+
+# RFC4511 sect 4.4.1 - "Notice of Disconnection", injected in the clear.
+notice = LDAP(
+    messageID=0,
+    protocolOp=LDAP_ExtendedResponse(
+        resultCode="protocolError",
+        responseName="1.3.6.1.4.1.1466.20036",
+    ),
+)
+
+# The stream parser frames it even though a SASL buffer was expected.
+framed = LDAP_SASL_Buffer.tcp_reassemble(bytes(notice), {}, {})
+assert LDAP_SASL_Buffer not in framed
+
+# A client with a security layer in place must not accept it as a response.
+client = LDAP_Client(verb=False)
+client.ssp = KerberosSSP()
+client.sspcontext = KerberosSSP.CONTEXT(
+    IsAcceptor=False,
+    req_flags=GSS_C_FLAGS.GSS_C_INTEG_FLAG,
+)
+client.sspcontext.KrbSessionKey = Key(
+    EncryptionType.AES128_CTS_HMAC_SHA1_96, key=b"L" * 16
+)
+client.sign = True
+client.sasl_wrap = True
+client.sock = ProtectedPeer(framed)
+
+try:
+    client.sr1(LDAP_SearchRequest())
+    assert False, "unprotected response was accepted"
+except ValueError as ex:
+    assert str(ex) == "LDAP response is not protected by the SASL security layer !"
+
 + NETLOGON_SAM_LOGON tests
 
 = Dissect NETLOGON_SAM_LOGON_RESPONSE_EX - V1+V5EX+V5EXWITH_IP
