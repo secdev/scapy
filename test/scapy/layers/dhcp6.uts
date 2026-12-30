@@ -892,6 +892,23 @@ a.optcode == 33 and a.optlen == 36 and len(a.bcmcsdomains) == 2 and a.bcmcsdomai
 
 ############
 ############
++ Test DHCP6 Option - Civic Location
+
+= DHCP6OptGeoConf - Basic Instantiation
+raw(DHCP6OptGeoConf()) == b'\x00$\x00\x03\x02FR'
+
+= DHCP6OptGeoConf - Instantiation with civic address elements
+p = DHCP6OptGeoConf(country_code=b"US", ca_elts=[DHCP6OptGeoConfElement(CAtype=1, CAvalue=b"CA"), DHCP6OptGeoConfElement(CAtype=3, CAvalue=b"San Jose")])
+raw(p) == b'\x00$\x00\x11\x02US\x01\x02CA\x03\x08San Jose'
+
+= DHCP6OptGeoConf - Dissection with civic address elements
+p = DHCP6OptGeoConf(b'\x00$\x00\x11\x02US\x01\x02CA\x03\x08San Jose')
+assert p.optlen == 17 and p.country_code == b"US"
+assert len(p.ca_elts) == 2
+assert p.ca_elts[0].CAtype == 1 and p.ca_elts[0].CAlength == 2 and p.ca_elts[0].CAvalue == b"CA"
+p.ca_elts[1].CAtype == 3 and p.ca_elts[1].CAvalue == b"San Jose"
+
+
 + Test DHCP6 Option - Relay Agent Remote-ID
 
 = DHCP6OptRemoteID - Basic Instantiation
