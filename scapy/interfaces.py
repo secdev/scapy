@@ -445,6 +445,19 @@ def network_name(dev):
     return resolve_iface(dev).network_name
 
 
+def network_resync():
+    # type: () -> None
+    """Reload network interfaces and available routing tables."""
+    # Route discovery may depend on up-to-date interfaces.
+    conf.ifaces._reload_provs()
+    if conf.route is not None:
+        conf.route.resync()
+    if conf.route6 is not None:
+        conf.route6.resync()
+    if conf.route is not None:
+        conf.ifaces.load_confiface()
+
+
 def show_interfaces(resolve_mac=True):
     # type: (bool) -> None
     """Print list of available network interfaces"""

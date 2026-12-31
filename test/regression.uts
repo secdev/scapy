@@ -5854,3 +5854,55 @@ c2 = CLI2(cli=False)
 
 assert c1.shares() == 1
 assert c2.shares() == 2
+
+
++ Network configuration resync
+
+= Refresh interfaces and routing tables in order
+~ network_resync
+
+from unittest.mock import patch, call
+from scapy.interfaces import network_resync
+
+with patch("scapy.interfaces.conf") as mock_conf:
+    network_resync()
+    assert mock_conf.mock_calls == [
+        call.ifaces._reload_provs(),
+        call.route.resync(),
+        call.route6.resync(),
+        call.ifaces.load_confiface()
+    ]
+
+= Refresh network configuration without IPv6
+~ network_resync
+
+with patch("scapy.interfaces.conf") as mock_conf:
+    mock_conf.route6 = None
+    network_resync()
+    assert mock_conf.mock_calls == [
+        call.ifaces._reload_provs(),
+        call.route.resync(),
+        call.ifaces.load_confiface()
+    ]
+
+= Refresh network configuration without IPv4
+~ network_resync
+
+with patch("scapy.interfaces.conf") as mock_conf:
+    mock_conf.route = None
+    network_resync()
+    assert mock_conf.mock_calls == [
+        call.ifaces._reload_provs(),
+        call.route6.resync()
+    ]
+
+= Refresh interfaces without routing objects
+~ network_resync
+
+with patch("scapy.interfaces.conf") as mock_conf:
+    mock_conf.route = None
+    mock_conf.route6 = None
+    network_resync()
+    assert mock_conf.mock_calls == [
+        call.ifaces._reload_provs()
+    ]
