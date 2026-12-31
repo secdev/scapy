@@ -667,7 +667,7 @@ def valid_mac(mac):
     # type: (str) -> bool
     try:
         return len(mac2str(mac)) == 6
-    except ValueError:
+    except (ValueError, struct.error):
         pass
     return False
 
