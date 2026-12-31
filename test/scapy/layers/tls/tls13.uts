@@ -1212,6 +1212,68 @@ assert ch.len == 103
 assert ch.client_shares[0].kxlen == 97
 assert len(ch.client_shares[0].key_exchange) == 97
 
+= Create TLS_Ext_KeyShare_CH: hybrid ECDHE-MLKEM groups
+~ crypto_advanced
+
+from scapy.layers.tls.crypto import groups
+from scapy.layers.tls.keyexchange_tls13 import TLS_Ext_KeyShare_CH, KeyShareEntry
+
+# draft-ietf-tls-ecdhe-mlkem-05 sect 4.1 - client share sizes
+if groups.mlkem is not None:
+    for group, size in [("X25519MLKEM768", 1216),
+                        ("SecP256r1MLKEM768", 1249),
+                        ("SecP384r1MLKEM1024", 1665)]:
+        ch = TLS_Ext_KeyShare_CH(client_shares=[KeyShareEntry(group=group)])
+        ch = TLS_Ext_KeyShare_CH(bytes(ch))
+        assert ch.client_shares[0].kxlen == size
+        assert len(ch.client_shares[0].key_exchange) == size
+
+= Key exchange with hybrid ECDHE-MLKEM groups
+~ crypto_advanced
+
+from scapy.layers.tls.crypto import groups
+from scapy.layers.tls.keyexchange_tls13 import TLS_Ext_KeyShare_CH, TLS_Ext_KeyShare_SH, KeyShareEntry
+from scapy.layers.tls.session import tlsSession
+
+# draft-ietf-tls-ecdhe-mlkem-05 sect 4.2 and 4.3 - server share and shared
+# secret sizes, and both sides derive the same secret
+if groups.mlkem is not None:
+    for group, sh_size, secret_size in [("X25519MLKEM768", 1120, 64),
+                                        ("SecP256r1MLKEM768", 1153, 64),
+                                        ("SecP384r1MLKEM1024", 1665, 80)]:
+        cli = tlsSession(connection_end="client")
+        srv = tlsSession(connection_end="server")
+        ch = TLS_Ext_KeyShare_CH(client_shares=[KeyShareEntry(group=group)],
+                                 tls_session=cli).raw_stateful()
+        srv_ch = TLS_Ext_KeyShare_CH(ch, tls_session=srv)
+        assert group in srv.tls13_client_pubshares
+        sh = TLS_Ext_KeyShare_SH(server_share=KeyShareEntry(group=group),
+                                 tls_session=srv).raw_stateful()
+        sh = TLS_Ext_KeyShare_SH(sh, tls_session=cli)
+        assert sh.server_share.kxlen == sh_size
+        assert cli.kx_group == srv.kx_group == group
+        assert len(cli.tls13_dhe_secret) == secret_size
+        assert cli.tls13_dhe_secret == srv.tls13_dhe_secret
+
+= Hybrid ECDHE-MLKEM shares with a wrong length are rejected
+~ crypto_advanced
+
+from scapy.layers.tls.crypto import groups
+
+# draft-ietf-tls-ecdhe-mlkem-05 sect 4.2 - both sides check the share length
+if groups.mlkem is not None:
+    client_key = groups.TLSHybridKEMPrivateKey(0x11EC)
+    try:
+        groups.TLSHybridKEMShare(0x11EC, client_key.public_bytes()[:-1]).encapsulate()
+        assert False, "short client share accepted"
+    except ValueError:
+        pass
+    try:
+        client_key.exchange(groups.TLSHybridKEMShare(0x11EC, b"\x00" * 1119))
+        assert False, "short server share accepted"
+    except ValueError:
+        pass
+
 = TLS_Ext_KeyShare_SH - dissect raw bytes with PacketLenField
 
 from scapy.layers.tls.keyexchange_tls13 import TLS_Ext_KeyShare_SH

@@ -27,6 +27,7 @@ from scapy.packet import Packet
 from scapy.layers.tls.extensions import TLS_Ext_Unknown, _tls_ext
 from scapy.layers.tls.cert import PrivKeyECDSA, PrivKeyRSA, PrivKeyEdDSA
 from scapy.layers.tls.crypto.groups import (
+    _tls_hybrid_kem_groups,
     _tls_named_curves,
     _tls_named_ffdh_groups,
     _tls_named_groups,
@@ -159,8 +160,34 @@ class TLS_Ext_KeyShare_SH(TLS_Ext_Unknown):
                    PacketLenField("server_share", None,
                                   KeyShareEntry, length_from=lambda pkt: pkt.len)]
 
+    def do_build(self):
+        # draft-ietf-tls-ecdhe-mlkem-05 sect 4.2 - "the server's key exchange
+        # value is the concatenation of [...] an ML-KEM ciphertext returned
+        # from encapsulation to the client's encapsulation key", so it is
+        # computed from the client share, if known, before the entry is built.
+        kse = self.server_share
+        if (kse is not None and kse.group in _tls_hybrid_kem_groups and
+                not kse.key_exchange):
+            client_share = self.tls_session.tls13_client_pubshares.get(
+                _tls_named_groups[kse.group]
+            )
+            if client_share is not None:
+                kse.key_exchange = client_share.encapsulate()[0]
+        return super(TLS_Ext_KeyShare_SH, self).do_build()
+
     def post_build(self, pkt, pay):
-        if not self.tls_session.frozen and self.server_share.privkey:
+        group_name = _tls_named_groups.get(self.server_share.group)
+        client_pubshares = self.tls_session.tls13_client_pubshares
+        if (not self.tls_session.frozen and
+                self.server_share.group in _tls_hybrid_kem_groups and
+                group_name in client_pubshares):
+            # The shared secret of a hybrid group is kept by the client share
+            # it was encapsulated to, see do_build.
+            pms = client_pubshares[group_name].encapsulate()[1]
+            self.tls_session.tls13_server_privshare[group_name] = pms
+            self.tls_session.tls13_dhe_secret = pms
+            self.tls_session.kx_group = group_name
+        elif not self.tls_session.frozen and self.server_share.privkey:
             # if there is a privkey, we assume the crypto library is ok
             privshare = self.tls_session.tls13_server_privshare
             if len(privshare) > 0:
@@ -198,6 +225,8 @@ class TLS_Ext_KeyShare_SH(TLS_Ext_Unknown):
                 privkey = self.tls_session.tls13_client_privshares[group_name]
                 if group_name in _tls_named_ffdh_groups.values():
                     pms = privkey.exchange(pubkey)
+                elif self.server_share.group in _tls_hybrid_kem_groups:
+                    pms = privkey.exchange(pubkey)
                 elif group_name in _tls_named_curves.values():
                     if group_name in ["x25519", "x448"]:
                         pms = privkey.exchange(pubkey)
@@ -208,7 +237,9 @@ class TLS_Ext_KeyShare_SH(TLS_Ext_Unknown):
             elif group_name in self.tls_session.tls13_server_privshare:
                 pubkey = self.tls_session.tls13_client_pubshares[group_name]
                 privkey = self.tls_session.tls13_server_privshare[group_name]
-                if group_name in _tls_named_ffdh_groups.values():
+                if self.server_share.group in _tls_hybrid_kem_groups:
+                    pms = privkey
+                elif group_name in _tls_named_ffdh_groups.values():
                     pms = privkey.exchange(pubkey)
                 elif group_name in _tls_named_curves.values():
                     if group_name in ["x25519", "x448"]:

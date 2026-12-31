@@ -38,6 +38,13 @@ if conf.crypto_valid:
 if conf.crypto_valid_advanced:
     from cryptography.hazmat.primitives.asymmetric import x25519
     from cryptography.hazmat.primitives.asymmetric import x448
+    try:
+        # cryptography >= 47
+        from cryptography.hazmat.primitives.asymmetric import mlkem
+    except ImportError:
+        mlkem = None
+else:
+    mlkem = None
 
 
 _ffdh_groups = {}
@@ -425,8 +432,20 @@ _tls_post_quantum_hybrid = {
     0x11EB: "SecP256r1MLKEM768",
     # https://www.ietf.org/archive/id/draft-kwiatkowski-tls-ecdhe-mlkem-02.html#name-x25519mlkem768
     0x11EC: "X25519MLKEM768",
+    # https://www.ietf.org/archive/id/draft-ietf-tls-ecdhe-mlkem-05.html#name-secp384r1mlkem1024
+    0x11ED: "SecP384r1MLKEM1024",
     # https://www.ietf.org/archive/id/draft-tls-westerbaan-xyber768d00-03.html#name-iana-considerations
     0x6399: "X25519Kyber768Draft00",
+}
+
+# draft-ietf-tls-ecdhe-mlkem-05 sect 4 - for each hybrid group: the ECDH
+# group, its share length, the ML-KEM variant, the ML-KEM encapsulation key
+# and ciphertext lengths, and whether the ML-KEM part comes first in the
+# shares and the shared secret.
+_tls_hybrid_kem_groups = {
+    0x11EB: (23, 65, "MLKEM768", 1184, 1088, False),
+    0x11EC: (29, 32, "MLKEM768", 1184, 1088, True),
+    0x11ED: (24, 97, "MLKEM1024", 1568, 1568, False),
 }
 
 _tls_named_groups = {}
@@ -435,8 +454,121 @@ _tls_named_groups.update(_tls_named_curves)
 _tls_named_groups.update(_tls_post_quantum_hybrid)
 
 
+class TLSHybridKEMShare(object):
+    """
+    A key share of an ECDHE-MLKEM hybrid group, as received from the peer.
+    It is a client's encapsulation key and ECDH share when received by a
+    server, and a server's ciphertext and ECDH share when received by a
+    client, so the bytes are only split when they are used.
+    """
+
+    def __init__(self, group, share):
+        self.group = group
+        self.share = share
+        self.encapsulation = None
+
+    def encapsulate(self):
+        """
+        Server side: encapsulate to the client's share. Returns the server
+        key share and the shared secret. The result is kept, so that every
+        build of the ServerHello carries the same server share.
+        """
+        if self.encapsulation is not None:
+            return self.encapsulation
+
+        ecdh_group, ecdh_len, kem, ek_len, _, kem_first = \
+            _tls_hybrid_kem_groups[self.group]
+
+        # draft-ietf-tls-ecdhe-mlkem-05 sect 4.1 - client share layout
+        if len(self.share) != ecdh_len + ek_len:
+            raise ValueError("Invalid client share length for hybrid group")
+        if kem_first:
+            ek, ecdh_share = self.share[:ek_len], self.share[ek_len:]
+        else:
+            ecdh_share, ek = self.share[:ecdh_len], self.share[ecdh_len:]
+
+        # sect 4.2 - "the server MUST perform the encapsulation key check",
+        # which cryptography does when importing the key.
+        kem_pubkey = getattr(mlkem, kem + "PublicKey").from_public_bytes(ek)
+        kem_secret, ciphertext = kem_pubkey.encapsulate()
+
+        # Ephemeral ECDH part of the server share
+        ecdh_privkey = _tls_named_groups_generate(ecdh_group)
+        ecdh_pubkey = _tls_named_groups_import(ecdh_group, ecdh_share)
+        ecdh_secret = tls_ecdh_exchange(ecdh_privkey, ecdh_pubkey)
+        ecdh_pubbytes = _tls_named_groups_pubbytes(ecdh_privkey)
+
+        # sect 4.2 and 4.3 - server share and shared secret layouts
+        if kem_first:
+            self.encapsulation = (ciphertext + ecdh_pubbytes,
+                                  kem_secret + ecdh_secret)
+        else:
+            self.encapsulation = (ecdh_pubbytes + ciphertext,
+                                  ecdh_secret + kem_secret)
+        return self.encapsulation
+
+
+class TLSHybridKEMPrivateKey(object):
+    """
+    The client's private keys for an ECDHE-MLKEM hybrid group.
+    """
+
+    def __init__(self, group):
+        ecdh_group, _, kem, _, _, _ = _tls_hybrid_kem_groups[group]
+        self.group = group
+        self.ecdh_privkey = _tls_named_groups_generate(ecdh_group)
+        self.kem_privkey = getattr(mlkem, kem + "PrivateKey").generate()
+
+    def public_bytes(self):
+        # draft-ietf-tls-ecdhe-mlkem-05 sect 4.1 - client share layout
+        ek = self.kem_privkey.public_key().public_bytes_raw()
+        ecdh_pubbytes = _tls_named_groups_pubbytes(self.ecdh_privkey)
+        if _tls_hybrid_kem_groups[self.group][5]:
+            return ek + ecdh_pubbytes
+        return ecdh_pubbytes + ek
+
+    def exchange(self, server_share):
+        """
+        Client side: decapsulate the server's TLSHybridKEMShare and return
+        the shared secret.
+        """
+        ecdh_group, ecdh_len, _, _, ct_len, kem_first = \
+            _tls_hybrid_kem_groups[self.group]
+        share = server_share.share
+
+        # sect 4.2 - "the client MUST check if the ciphertext length matches
+        # the selected group"
+        if len(share) != ecdh_len + ct_len:
+            raise ValueError("Invalid server share length for hybrid group")
+        if kem_first:
+            ciphertext, ecdh_share = share[:ct_len], share[ct_len:]
+        else:
+            ecdh_share, ciphertext = share[:ecdh_len], share[ecdh_len:]
+
+        # sect 4.3 - shared secret layout
+        kem_secret = self.kem_privkey.decapsulate(ciphertext)
+        ecdh_pubkey = _tls_named_groups_import(ecdh_group, ecdh_share)
+        ecdh_secret = tls_ecdh_exchange(self.ecdh_privkey, ecdh_pubkey)
+        if kem_first:
+            return kem_secret + ecdh_secret
+        return ecdh_secret + kem_secret
+
+
+def tls_ecdh_exchange(privkey, pubkey):
+    """
+    ECDH shared secret, for X25519/X448 and for the NIST curves.
+    """
+    if isinstance(privkey, (x25519.X25519PrivateKey, x448.X448PrivateKey)):
+        return privkey.exchange(pubkey)
+    return privkey.exchange(ec.ECDH(), pubkey)
+
+
 def _tls_named_groups_import(group, pubbytes):
-    if group in _tls_named_ffdh_groups:
+    if group in _tls_hybrid_kem_groups:
+        if mlkem is None:
+            return None
+        return TLSHybridKEMShare(group, pubbytes)
+    elif group in _tls_named_ffdh_groups:
         # https://datatracker.ietf.org/doc/html/rfc8446#section-4.2.8.1
         params = _ffdh_groups[_tls_named_ffdh_groups[group]][0]
         pn = params.parameter_numbers()
@@ -475,7 +607,9 @@ def _tls_named_groups_import(group, pubbytes):
 
 
 def _tls_named_groups_pubbytes(privkey):
-    if isinstance(privkey, DHPrivateKey):
+    if isinstance(privkey, TLSHybridKEMPrivateKey):
+        return privkey.public_bytes()
+    elif isinstance(privkey, DHPrivateKey):
         # https://datatracker.ietf.org/doc/html/rfc8446#section-4.2.8.1
         pubkey = privkey.public_key()
         return int_bytes(pubkey.public_numbers().y, privkey.key_size // 8)
@@ -501,7 +635,12 @@ def _tls_named_groups_pubbytes(privkey):
 
 
 def _tls_named_groups_generate(group):
-    if group in _tls_named_ffdh_groups:
+    if group in _tls_hybrid_kem_groups:
+        if mlkem is None:
+            warning("Your cryptography version doesn't support ML-KEM")
+            return None
+        return TLSHybridKEMPrivateKey(group)
+    elif group in _tls_named_ffdh_groups:
         params = _ffdh_groups[_tls_named_ffdh_groups[group]][0]
         return params.generate_private_key()
     elif group in _tls_named_curves:
