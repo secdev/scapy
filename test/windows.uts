@@ -22,6 +22,20 @@ a.send("test")
 assert select_objects([a], 0) == [a]
 
 if WINDOWS:
+    import socket
+    from scapy.supersocket import SimpleSocket
+
+    read_sock, write_sock = socket.socketpair()
+    try:
+        select_objects([SimpleSocket(read_sock)], 0)
+        assert read_sock.gettimeout() is None
+        read_sock.setblocking(False)
+        select_objects([SimpleSocket(read_sock)], 0)
+        assert read_sock.gettimeout() == 0.0
+    finally:
+        read_sock.close()
+        write_sock.close()
+
     class _NegFileno(object):
         def fileno(self):
             return -1
