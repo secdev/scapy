@@ -50,13 +50,14 @@ class VariableFieldLenField(FieldLenField):
     def getfield(self, pkt, s):
         value = 0
         for offset, curbyte in enumerate(s):
-            curbyte = curbyte
             value += (curbyte & 127) * (128 ** offset)
             if curbyte & 128 == 0:
                 return s[offset + 1:], value
             if offset > 2:
                 raise Scapy_Exception("%s: malformed length field" %
                                       self.__class__.__name__)
+        raise Scapy_Exception("%s: incomplete length field" %
+                              self.__class__.__name__)
 
     def randval(self):
         return RandVariableFieldLen()
@@ -110,6 +111,41 @@ class MQTT(Packet):
         VariableFieldLenField("len", None, length_of="len",
                               adjust=lambda pkt, x: len(pkt.payload),),
     ]
+
+    @classmethod
+    def tcp_reassemble(cls, data, metadata, *args, **kwargs):
+        # A packet is one control byte, then the remaining length, then that
+        # many bytes of payload. The remaining length is a variable byte
+        # integer: seven bits of value per byte, least significant byte first,
+        # and the high bit is set on every byte except the last.
+        if len(data) < 2:
+            # Not even the first length byte has arrived yet.
+            return None
+
+        remaining_length = 0
+        for length_bytes, curbyte in enumerate(data[1:5], start=1):
+            # Take the low seven bits, place them above the bits read so far.
+            remaining_length |= (curbyte & 0x7F) << (7 * (length_bytes - 1))
+            if curbyte & 0x80 == 0:
+                # Control byte, the length bytes, then the payload.
+                packet_len = length_bytes + 1 + remaining_length
+                break
+        else:
+            # Four length bytes and every one of them asked for another: the
+            # length is not a valid MQTT one.
+            if len(data) < 5:
+                return None
+            return conf.raw_layer(data)
+
+        if len(data) < packet_len:
+            # Hold the segment until the rest of the packet arrives.
+            metadata["tcp_min_len"] = packet_len
+            return None
+        if len(data) > packet_len:
+            # This segment carries the start of the next packet as well.
+            return cls(data[:packet_len]) / conf.padding_layer(
+                data[packet_len:])
+        return cls(data)
 
 
 PROTOCOL_LEVEL = {
