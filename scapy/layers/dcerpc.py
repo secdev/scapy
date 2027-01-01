@@ -3021,6 +3021,12 @@ class DceRpcSession(DefaultSession):
         body = None
         if conf.raw_layer in pkt.payload:
             body = bytes(pkt.payload[conf.raw_layer])
+        elif isinstance(pkt.payload, (DceRpc5Request, DceRpc5Response)):
+            # [MS-RPCE] sect 3.3.1.5.2.2 - "The PDU header, PDU body, and sec_trailer
+            # MUST be passed in the input message [...] to GSS_UnwrapEx [and]
+            # GSS_VerifyMICEx". A request or response that carries no stub data is
+            # still protected, so keep an empty body to have its token verified.
+            body = b""
         if (
             self.sspcontext is not None
             and self.auth_level
@@ -3063,7 +3069,7 @@ class DceRpcSession(DefaultSession):
                         self.sspcontext,
                         IsAcceptor=DceRpc5Response in pkt,
                     )
-        if pkt.auth_verifier and pkt.auth_verifier.is_protected() and body:
+        if pkt.auth_verifier and pkt.auth_verifier.is_protected() and body is not None:
             if self.sspcontext is None:
                 return pkt
             if self.auth_level in (
