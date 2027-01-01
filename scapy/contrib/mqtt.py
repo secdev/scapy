@@ -251,11 +251,20 @@ class MQTTTopicQOS(MQTTTopic):
     fields_desc = MQTTTopic.fields_desc + [ByteEnumField("QOS", 0, QOS_LEVEL)]
 
 
+def mqtt_list_length(pkt):
+    # The packet identifier takes two bytes of the remaining length; the
+    # topic and return code lists follow it.
+    if pkt.underlayer is None or pkt.underlayer.len is None:
+        return None
+    return max(0, pkt.underlayer.len - 2)
+
+
 class MQTTSubscribe(Packet):
     name = "MQTT subscribe"
     fields_desc = [
         ShortField("msgid", None),
-        PacketListField("topics", [], pkt_cls=MQTTTopicQOS)
+        PacketListField("topics", [], pkt_cls=MQTTTopicQOS,
+                        length_from=mqtt_list_length)
     ]
 
 
@@ -279,7 +288,9 @@ class MQTTSuback(Packet):
     name = "MQTT suback"
     fields_desc = [
         ShortField("msgid", None),
-        FieldListField("retcodes", None, ByteEnumField("", None, ALLOWED_RETURN_CODE))
+        FieldListField("retcodes", None,
+                       ByteEnumField("", None, ALLOWED_RETURN_CODE),
+                       length_from=mqtt_list_length)
     ]
 
 
@@ -287,7 +298,8 @@ class MQTTUnsubscribe(Packet):
     name = "MQTT unsubscribe"
     fields_desc = [
         ShortField("msgid", None),
-        PacketListField("topics", [], pkt_cls=MQTTTopic)
+        PacketListField("topics", [], pkt_cls=MQTTTopic,
+                        length_from=mqtt_list_length)
     ]
 
 
