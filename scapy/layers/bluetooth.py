@@ -2161,7 +2161,7 @@ class HCI_Cmd_PIN_Code_Request_Reply(Packet):
     name = "HCI_PIN_Code_Request_Reply"
     fields_desc = [LEMACField("bd_addr", None),
                    ByteField("pin_code_length", 7),
-                   NBytesField("pin_code", b"\x00" * 16, sz=16), ]
+                   NBytesField("pin_code", 0, sz=16), ]
 
 
 class HCI_Cmd_PIN_Code_Request_Negative_Reply(Packet):
@@ -2316,8 +2316,8 @@ class HCI_Cmd_Remote_OOB_Data_Request_Reply(Packet):
     """
     name = "HCI_Remote_OOB_Data_Request_Reply"
     fields_desc = [LEMACField("bd_addr", None),
-                   NBytesField("C", b"\x00" * 16, sz=16),
-                   NBytesField("R", b"\x00" * 16, sz=16), ]
+                   NBytesField("C", 0, sz=16),
+                   NBytesField("R", 0, sz=16), ]
 
 
 class HCI_Cmd_Remote_OOB_Data_Request_Negative_Reply(Packet):
