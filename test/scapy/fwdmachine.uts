@@ -481,7 +481,7 @@ with socket.socket() as upstream:
     peer.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n" + ws_compressed)
     response = client.sock.recv()
     assert response[HTTPResponse].Status_Code == b"101"
-    client.upgrade(response, WebSocket)
+    client.upgrade(response, WebSocket, opening_request)
     assert client.sock.recv().load == b"Hello"
     client.sock.send(WebSocket(ws_masked))
     received = b""

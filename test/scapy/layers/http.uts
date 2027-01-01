@@ -547,6 +547,45 @@ assert client.close_count == 1
 assert client.connection_count == 2
 
 
+= HTTP - HTTP_Client checks the WebSocket handshake answer
+~ http-client
+
+import socket
+
+from scapy.contrib.websocket import WebSocket
+from scapy.error import Scapy_Exception
+from scapy.layers.http import HTTP, HTTP_Client, HTTPRequest, HTTPResponse
+from scapy.supersocket import StreamSocket
+
+# RFC6455 sect 1.3 - the key of the example handshake, and the accept value
+# it must produce. A server that never saw the key cannot compute that value,
+# so the client must refuse to switch to WebSocket framing.
+ws_key = b"dGhlIHNhbXBsZSBub25jZQ=="
+for ws_accept, ws_upgraded in [
+    (b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", True),
+    (b"s3pPLMBiTxaQ9kYGzzhZRbK+xOp=", False),
+]:
+    ws_sock, ws_peer = socket.socketpair()
+    ws_sock.settimeout(3)
+    client = HTTP_Client(verb=False)
+    client.sock = StreamSocket(ws_sock, HTTP)
+    ws_peer.sendall(
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+        b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + ws_accept + b"\r\n\r\n"
+    )
+    try:
+        resp = client.sr1(HTTPRequest(Path="/chat", Host="localhost", Upgrade="websocket", Connection="Upgrade", Sec_WebSocket_Key=ws_key, Sec_WebSocket_Version="13"), timeout=3)
+        assert resp[HTTPResponse].Status_Code == b"101"
+        try:
+            client.upgrade(resp, WebSocket)
+        except Scapy_Exception:
+            pass
+        assert client.upgraded == ws_upgraded
+    finally:
+        ws_peer.close()
+        client.sock.close()
+
+
 = HTTP - HTTP_Server with native python client without auth
 ~ http-client
 
