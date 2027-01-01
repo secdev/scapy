@@ -701,11 +701,51 @@ def in6_chksum(nh, u, p):
         for example)
     :param p: the payload of the upper layer provided as a string
     """
+    # Locate the real source and final destination exactly like
+    # in6_pseudoheader(), without building a PseudoIPv6 packet.
+    rthdr = None  # type: Any
+    hahdr = None  # type: Any
+    final_dest_addr_found = False
+    under = u
+    while under is not None and not isinstance(under, IPv6):
+        if (isinstance(under, IPv6ExtHdrRouting) and
+            under.segleft != 0 and len(under.addresses) != 0 and
+                not final_dest_addr_found):
+            rthdr = under.addresses[-1]
+            final_dest_addr_found = True
+        elif (isinstance(under, IPv6ExtHdrSegmentRouting) and
+              under.segleft != 0 and len(under.addresses) != 0 and
+              not final_dest_addr_found):
+            rthdr = under.addresses[0]
+            final_dest_addr_found = True
+        elif (isinstance(under, IPv6ExtHdrDestOpt) and
+              len(under.options) == 1 and isinstance(under.options[0], HAO)):
+            hahdr = under.options[0].hoa
+        under = under.underlayer
+    if under is None:
+        warning("No IPv6 underlayer to compute checksum. Leaving null.")
+        return 0
+    src = hahdr or under.src
+    dst = rthdr or under.dst
+
+    # RFC 2460 sect 8.1 - pack the 40-byte pseudo-header directly when both
+    # addresses are already plain IPv6 strings (scope already stripped).
+    if (isinstance(src, str) and isinstance(dst, str) and
+            "%" not in src and "%" not in dst):
+        try:
+            ph6s = (inet_pton(socket.AF_INET6, src) +
+                    inet_pton(socket.AF_INET6, dst) +
+                    struct.pack("!I3xB", len(p), nh))
+        except (OSError, ValueError):
+            pass
+        else:
+            return checksum(ph6s + p)
+
+    # Fall back to the generic PseudoIPv6 build (Net6, volatile values...)
     ph6 = in6_pseudoheader(nh, u, len(p))
     if ph6 is None:
         return 0
-    ph6s = raw(ph6)
-    return checksum(ph6s + p)
+    return checksum(raw(ph6) + p)
 
 
 #############################################################################
