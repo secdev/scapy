@@ -16,6 +16,35 @@
 #assert  _ == ("ABCD",0x12345678) 
 
 
+= Emph copies preserve the wrapper and its field
+~ core field
+
+class TEST_EMPH(Emph):
+    __slots__ = ["label"]
+
+original_emph = TEST_EMPH(ByteField("value", 1))
+original_emph.label = "example"
+copied_emph = original_emph.copy()
+assert type(copied_emph) is TEST_EMPH
+assert copied_emph is not original_emph
+assert copied_emph.label == "example"
+assert type(copied_emph.fld) is ByteField
+assert copied_emph.fld is not original_emph.fld
+
+class TEST_EMPH_PARENT(Packet):
+    fields_desc = [Emph(ByteField("value", 1))]
+
+class TEST_EMPH_CHILD(Packet):
+    fields_desc = [TEST_EMPH_PARENT]
+    value = 9
+
+assert type(TEST_EMPH_CHILD.fields_desc[0]) is Emph
+assert TEST_EMPH_CHILD.fields_desc[0].fld is not TEST_EMPH_PARENT.fields_desc[0].fld
+assert bytes(TEST_EMPH_CHILD()) == b"\x09"
+assert bytes(TEST_EMPH_PARENT()) == b"\x01"
+assert isinstance(Emph(ByteField("foo", 0)).copy(), Emph)
+assert isinstance(ConditionalField(ByteField("foo", 0), lambda pkt: True).copy(), ConditionalField)
+
 = ConditionnalField class
 ~ core field
 

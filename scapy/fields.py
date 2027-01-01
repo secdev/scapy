@@ -336,6 +336,32 @@ class Emph(_FieldContainer):
         # type: (Any) -> None
         self.fld = fld
 
+    def copy(self):
+        # type: () -> Emph
+        clone = copy.copy(self)
+        clone.fld = self.fld.copy()
+        return clone
+
+    def __getattr__(self, attr):
+        # type: (str) -> Any
+        # The copy protocol needs the wrapper's state, never the field's.
+        if attr in ("__getstate__", "__setstate__"):
+            raise AttributeError(attr)
+        return super(Emph, self).__getattr__(attr)
+
+    def __setattr__(self, attr, value):
+        # type: (str, Any) -> None
+        # Forward a default override only when the wrapper has no default of its own.
+        try:
+            object.__setattr__(self, attr, value)
+        except AttributeError:
+            if (
+                attr != "default" or
+                any(attr in cls.__dict__ for cls in type(self).__mro__)
+            ):
+                raise
+            setattr(self.fld, attr, value)
+
     def __eq__(self, other):
         # type: (Any) -> bool
         return bool(self.fld == other)
@@ -399,6 +425,25 @@ class ConditionalField(_FieldContainer):
         self.fld = fld
         self.cond = cond
 
+    def copy(self):
+        # type: () -> ConditionalField
+        clone = copy.copy(self)
+        clone.fld = self.fld.copy()
+        return clone
+
+    def __setattr__(self, attr, value):
+        # type: (str, Any) -> None
+        # Forward a default override only when the wrapper has no default of its own.
+        try:
+            object.__setattr__(self, attr, value)
+        except AttributeError:
+            if (
+                attr != "default" or
+                any(attr in cls.__dict__ for cls in type(self).__mro__)
+            ):
+                raise
+            setattr(self.fld, attr, value)
+
     def _evalcond(self, pkt):
         # type: (Packet) -> bool
         return bool(self.cond(pkt))
@@ -440,7 +485,10 @@ class ConditionalField(_FieldContainer):
 
     def __getattr__(self, attr):
         # type: (str) -> Any
-        return getattr(self.fld, attr)
+        # The copy protocol needs the wrapper's state, never the field's.
+        if attr in ("__getstate__", "__setstate__"):
+            raise AttributeError(attr)
+        return super(ConditionalField, self).__getattr__(attr)
 
 
 class MultipleTypeField(_FieldContainer):
