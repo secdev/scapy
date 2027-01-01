@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# This file is part of Scapy
+# See https://scapy.net/ for more information
+
+# eCPRI tests — see scapy.contrib.ecpri
+
++ eCPRI unit tests
+
+= eCPRI - import and constants
+
+from scapy.contrib.ecpri import eCPRI, ECPRI_IQ_Data, ECPRI_RT_Control
+from scapy.contrib.ecpri import ECPRI_Bit_Seq, ECPRI_Gen_Data_Transfer
+from scapy.contrib.ecpri import ECPRI_One_Way_Delay_Measure
+from scapy.contrib.ecpri import ecpri_msg_types
+
+ecpri_msg_types[0] == "IQ Data"
+
+= eCPRI - default common header builds to 4 zero-payload bytes
+
+p = eCPRI()
+raw(p) == b"\x10\x00\x00\x00"
+
+= eCPRI - IQ Data body with derived Payload Size
+
+p = eCPRI() / ECPRI_IQ_Data(pc_id=0xAABB, seq_id=0x1234, iq_data=b"\xaa" * 6)
+raw(p) == b"\x10\x00\x00\x0a" + b"\xaa\xbb\x12\x34" + b"\xaa" * 6
+
+= eCPRI - IQ Data dissect round-trip
+
+q = eCPRI(raw(p))
+q.revision == 1 and q.msg_type == 0 and q.payload_size == 10 and q[ECPRI_IQ_Data].pc_id == 0xAABB and q[ECPRI_IQ_Data].seq_id == 0x1234
+
+= eCPRI - Real-Time Control body
+
+p = eCPRI(msg_type=2) / ECPRI_RT_Control(rtc_id=0x1111, seq_id=0x2222, rtc_data=b"\x01\x02\x03")
+raw(p) == b"\x10\x02\x00\x07" + b"\x11\x11\x22\x22" + b"\x01\x02\x03"
+
+= eCPRI - Real-Time Control dissect round-trip
+
+q = eCPRI(raw(p))
+q.payload_size == 7 and q[ECPRI_RT_Control].rtc_id == 0x1111 and q[ECPRI_RT_Control].rtc_data == b"\x01\x02\x03"
+
+= eCPRI - Bit Sequence body
+
+p = eCPRI(msg_type=1) / ECPRI_Bit_Seq(seq_id=0x00FF, bit_seq=b"\x55")
+raw(p) == b"\x10\x01\x00\x03\x00\xff\x55"
+
+= eCPRI - Generic Data Transfer body
+
+p = eCPRI(msg_type=3) / ECPRI_Gen_Data_Transfer(seq_id=0xDEADBEEF, gen_data=b"\x01")
+raw(p) == b"\x10\x03\x00\x05" + b"\xde\xad\xbe\xef" + b"\x01"
+
+= eCPRI - One-Way Delay Measurement message
+
+req = eCPRI(msg_type=5) / ECPRI_One_Way_Delay_Measure(measurement_id=7, action_type=0, sec=0x112233445566, nanosec=0x778899AA)
+raw(req) == b"\x10\x05\x00\x14" + b"\x07\x00" + b"\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa" + b"\x00" * 8
+
+= eCPRI - One-Way Delay Measurement response with compensation value
+
+resp = eCPRI(msg_type=5) / ECPRI_One_Way_Delay_Measure(measurement_id=7, action_type=2, compensation_value=0x1122334455667788)
+raw(resp) == b"\x10\x05\x00\x14" + b"\x07\x02" + b"\x00" * 10 + b"\x11\x22\x33\x44\x55\x66\x77\x88"
+
+= eCPRI - One-Way Delay Measurement dissect round-trip
+
+q = eCPRI(raw(resp))
+q.payload_size == 20 and q[ECPRI_One_Way_Delay_Measure].action_type == 2 and q[ECPRI_One_Way_Delay_Measure].compensation_value == 0x1122334455667788
+
+= eCPRI - concatenated messages (C bit)
+
+p = eCPRI(c=1) / ECPRI_IQ_Data(pc_id=1, seq_id=2) / eCPRI(msg_type=5) / ECPRI_One_Way_Delay_Measure(measurement_id=3)
+raw(p) == b"\x11\x00\x00\x04" + b"\x00\x01\x00\x02" + b"\x10\x05\x00\x14" + b"\x03" + b"\x00" * 19
+
+= eCPRI - concatenated dissect round-trip
+
+q = eCPRI(raw(p))
+q.c == 1 and isinstance(q[ECPRI_IQ_Data].payload, eCPRI) and q[ECPRI_IQ_Data][eCPRI].msg_type == 5 and q[ECPRI_IQ_Data][eCPRI][ECPRI_One_Way_Delay_Measure].measurement_id == 3
+
+= eCPRI - Ethernet binding (EtherType 0xAEFE)
+
+p = Ether() / eCPRI() / ECPRI_IQ_Data(pc_id=0x1234, seq_id=0x5678)
+raw(p)[12:14] == b"\xae\xfe" and Ether(raw(p))[eCPRI].msg_type == 0
+
+= eCPRI - explicit Payload Size is honored on build
+
+p = eCPRI(msg_type=0, payload_size=99)
+raw(p) == b"\x10\x00\x00\x63"
