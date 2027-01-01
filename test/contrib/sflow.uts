@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# This file is part of Scapy
+# See https://scapy.net/ for more information
+
+# sFlow tests — see scapy.contrib.sflow
+
++ sFlow unit tests
+
+= sFlow - import and constants
+
+from scapy.contrib.sflow import sFlowDatagram, sFlowFlowSample
+from scapy.contrib.sflow import sFlowCountersSample, sFlowExpandedFlowSample
+from scapy.contrib.sflow import sFlowExpandedCountersSample
+from scapy.contrib.sflow import sFlowRawPacketHeader, sFlowEthernetFrame
+from scapy.contrib.sflow import sFlowExtendedSwitch, sFlowGenericInterfaceCounters
+from scapy.contrib.sflow import sFlowVlanCounters, sFlowUnknownRecord
+
+= sFlow - empty datagram builds with a zero sample count
+
+p = sFlowDatagram()
+raw(p) == b"\x00\x00\x00\x05" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= sFlow - raw packet header record with derived fields and alignment pad
+
+from scapy.layers.l2 import Ether
+
+hdr = raw(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02", type=0x0800))
+p = sFlowRawPacketHeader(frame_length=74, header=hdr)
+raw(p) == b"\x00\x00\x00\x01" + b"\x00\x00\x00\x1e" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x4a" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x0e" + hdr + b"\x00\x00"
+
+= sFlow - raw packet header dissection round-trip
+
+q = sFlowRawPacketHeader(raw(p))
+q.length == 30 and q.header_length == 14 and q.frame_length == 74 and q.header == hdr and q.pad == b"\x00\x00"
+
+= sFlow - ethernet frame record pads MACs to 4-byte boundaries
+
+p = sFlowEthernetFrame(mac_length=74, src_mac="02:00:00:00:00:01", dst_mac="02:00:00:00:00:02", type=0x0800)
+raw(p) == b"\x00\x00\x00\x02" + b"\x00\x00\x00\x18" + b"\x00\x00\x00\x4a" + b"\x02\x00\x00\x00\x00\x01" + b"\x00\x00" + b"\x02\x00\x00\x00\x00\x02" + b"\x00\x00" + b"\x00\x00\x08\x00"
+
+= sFlow - extended switch record
+
+p = sFlowExtendedSwitch(src_vlan=100)
+raw(p) == b"\x00\x00\x03\xe9" + b"\x00\x00\x00\x10" + b"\x00\x00\x00\x64" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= sFlow - generic interface counters record
+
+p = sFlowGenericInterfaceCounters(ifindex=1, iftype=6, ifspeed=10**8, ifstatus=3, ifin_octets=1234)
+raw(p) == b"\x00\x00\x00\x01" + b"\x00\x00\x00\x58" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x06" + b"\x00\x00\x00\x00\x05\xf5\xe1\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x03" + b"\x00\x00\x00\x00\x00\x00\x04\xd2" + b"\x00" * 56
+
+= sFlow - VLAN counters record
+
+p = sFlowVlanCounters(vlan_id=100, octets=987654, ucast_pkts=42)
+raw(p) == b"\x00\x00\x00\x05" + b"\x00\x00\x00\x1c" + b"\x00\x00\x00\x64" + b"\x00\x00\x00\x00\x00\x0f\x12\x06" + b"\x00\x00\x00\x2a" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= sFlow - flow sample with derived length and record count
+
+hdr = raw(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02", type=0x0800))
+p = sFlowFlowSample(sequence_number=7, source_id_index=5, sampling_rate=100, sample_pool=1000, dropped_packets=3, input_interface=1, output_value=2, records=[sFlowRawPacketHeader(frame_length=74, header=hdr), sFlowEthernetFrame(mac_length=74, src_mac="02:00:00:00:00:01", dst_mac="02:00:00:00:00:02", type=0x0800), sFlowExtendedSwitch(src_vlan=100)])
+raw(p) == b"\x00\x00\x00\x01" + b"\x00\x00\x00\x80" + b"\x00\x00\x00\x07" + b"\x00\x00\x00\x05" + b"\x00\x00\x00\x64" + b"\x00\x00\x03\xe8" + b"\x00\x00\x00\x03" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x02" + b"\x00\x00\x00\x03" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x1e" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x4a" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x0e" + hdr + b"\x00\x00" + b"\x00\x00\x00\x02" + b"\x00\x00\x00\x18" + b"\x00\x00\x00\x4a" + b"\x02\x00\x00\x00\x00\x01" + b"\x00\x00" + b"\x02\x00\x00\x00\x00\x02" + b"\x00\x00" + b"\x00\x00\x08\x00" + b"\x00\x00\x03\xe9" + b"\x00\x00\x00\x10" + b"\x00\x00\x00\x64" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= sFlow - flow sample dissection round-trip
+
+q = sFlowFlowSample(raw(p))
+q.length == 128 and q.num_records == 3 and len(q.records) == 3 and q.records[0].frame_length == 74 and q.records[1].src_mac == "02:00:00:00:00:01" and q.records[2].src_vlan == 100
+
+= sFlow - counters sample with generic and VLAN counter records
+
+p = sFlowCountersSample(sequence_number=8, source_id_index=5, records=[sFlowGenericInterfaceCounters(ifindex=1, iftype=6, ifspeed=10**8, ifstatus=3, ifin_octets=1234), sFlowVlanCounters(vlan_id=100, octets=987654, ucast_pkts=42)])
+raw(p) == b"\x00\x00\x00\x02" + b"\x00\x00\x00\x90" + b"\x00\x00\x00\x08" + b"\x00\x00\x00\x05" + b"\x00\x00\x00\x02" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x58" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x06" + b"\x00\x00\x00\x00\x05\xf5\xe1\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x03" + b"\x00\x00\x00\x00\x00\x00\x04\xd2" + b"\x00" * 56 + b"\x00\x00\x00\x05" + b"\x00\x00\x00\x1c" + b"\x00\x00\x00\x64" + b"\x00\x00\x00\x00\x00\x0f\x12\x06" + b"\x00\x00\x00\x2a" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00"
+
+= sFlow - full datagram with two samples
+
+hdr = raw(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02", type=0x0800))
+p = sFlowDatagram(agent_address="10.0.0.1", sub_agent_id=1, sequence_number=42, uptime=123456, samples=[sFlowFlowSample(sequence_number=7, source_id_index=5, sampling_rate=100, sample_pool=1000, dropped_packets=3, input_interface=1, output_value=2, records=[sFlowRawPacketHeader(frame_length=74, header=hdr), sFlowEthernetFrame(mac_length=74, src_mac="02:00:00:00:00:01", dst_mac="02:00:00:00:00:02", type=0x0800), sFlowExtendedSwitch(src_vlan=100)]), sFlowCountersSample(sequence_number=8, source_id_index=5, records=[sFlowGenericInterfaceCounters(ifindex=1, iftype=6, ifspeed=10**8, ifstatus=3, ifin_octets=1234), sFlowVlanCounters(vlan_id=100, octets=987654, ucast_pkts=42)])])
+raw(p)[:28] == b"\x00\x00\x00\x05" + b"\x00\x00\x00\x01" + b"\x0a\x00\x00\x01" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x2a" + b"\x00\x01\xe2\x40" + b"\x00\x00\x00\x02"
+
+= sFlow - full datagram dissection round-trip
+
+q = sFlowDatagram(raw(p))
+q.num_samples == 2 and isinstance(q.samples[0], sFlowFlowSample) and isinstance(q.samples[1], sFlowCountersSample) and q.samples[0].num_records == 3 and q.samples[0].records[1].src_mac == "02:00:00:00:00:01" and q.samples[1].records[0].ifspeed == 10**8 and q.samples[1].records[1].vlan_id == 100
+
+= sFlow - datagram dissection rebuilds byte-exact
+
+raw(q) == raw(p)
+
+= sFlow - IPv6 agent address with expanded flow sample
+
+hdr = raw(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02", type=0x0800))
+p = sFlowDatagram(address_type=2, agent_address_v6="fd00::1", samples=[sFlowExpandedFlowSample(sequence_number=9, records=[sFlowRawPacketHeader(frame_length=60, header=hdr)])])
+q = sFlowDatagram(raw(p))
+q.agent_address_v6 == "fd00::1" and isinstance(q.samples[0], sFlowExpandedFlowSample) and q.samples[0].records[0].frame_length == 60 and raw(q) == raw(p)
+
+= sFlow - expanded counters sample
+
+p = sFlowExpandedCountersSample(sequence_number=10, records=[sFlowGenericInterfaceCounters()])
+q = sFlowCountersSample if False else sFlowExpandedCountersSample(raw(p))
+isinstance(q, sFlowExpandedCountersSample) and q.num_records == 1 and q.records[0].name == "sFlow - Generic interface counters" and raw(q) == raw(p)
+
+= sFlow - unknown record keeps alignment and data
+
+p = sFlowCountersSample(sequence_number=11, records=[sFlowUnknownRecord(format=3, length=4, data=b"\xde\xad\xbe\xef")])
+raw(p) == b"\x00\x00\x00\x02" + b"\x00\x00\x00\x18" + b"\x00\x00\x00\x0b" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x01" + b"\x00\x00\x00\x03" + b"\x00\x00\x00\x04" + b"\xde\xad\xbe\xef"
+
+= sFlow - unknown record dissection round-trip
+
+q = sFlowCountersSample(raw(p))
+q.records[0].format == 3 and q.records[0].data == b"\xde\xad\xbe\xef" and q.records[0].length == 4
+
+= sFlow - UDP binding on port 6343
+
+from scapy.layers.inet import IP, UDP
+from scapy.layers.l2 import Ether
+
+hdr = raw(Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02", type=0x0800))
+dg = sFlowDatagram(agent_address="10.0.0.1", samples=[sFlowFlowSample(records=[sFlowExtendedSwitch()])])
+p = Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02") / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=6343, dport=6343) / dg
+q = Ether(raw(p))[sFlowDatagram]
+q.num_samples == 1 and isinstance(q.samples[0], sFlowFlowSample)
+
+= sFlow - UDP binding with an ephemeral source port
+
+p2 = Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02") / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=44444, dport=6343) / dg
+Ether(raw(p2))[sFlowDatagram].version == 5
