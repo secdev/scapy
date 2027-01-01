@@ -259,19 +259,31 @@ def _open_fifo(fd: Any, mode: str = "rb") -> IO[bytes]:
         return open(fd, mode)
 
 
+# Translation tables mapping non-printable bytes to '.' or NUL sentinel.
+_SANE_TABLE = bytes(
+    i if 32 <= i < 127 else ord(".") for i in range(256)
+)
+_SANE_COLOR_TABLE = bytes(
+    i if 32 <= i < 127 else 0 for i in range(256)
+)
+
+
 def sane(x, color=False):
     # type: (bytes, bool) -> str
-    r = ""
-    for i in x:
-        j = i
-        if (j < 32) or (j >= 127):
-            if color:
-                r += conf.color_theme.not_printable(".")
-            else:
-                r += "."
-        else:
-            r += chr(j)
-    return r
+    if not x:
+        return ""
+
+    # Use a NUL sentinel when the active theme wraps non-printable dots.
+    if color:
+        not_printable = conf.color_theme.not_printable(".")
+        if not_printable != ".":
+            return (
+                x.translate(_SANE_COLOR_TABLE)
+                .decode("ascii")
+                .replace("\x00", not_printable)
+            )
+
+    return x.translate(_SANE_TABLE).decode("ascii")
 
 
 @conf.commands.register
@@ -312,21 +324,30 @@ def hexdump(p, dump=False):
     :param dump: define if the result must be printed or returned in a variable
     :return: a String only when dump=True
     """
-    s = ""
     x = bytes_encode(p)
     x_len = len(x)
-    i = 0
-    while i < x_len:
-        s += "%04x  " % i
-        for j in range(16):
-            if i + j < x_len:
-                s += "%02X " % x[i + j]
-            else:
-                s += "   "
-        s += " %s\n" % sane(x[i:i + 16], color=True)
-        i += 16
-    # remove trailing \n
-    s = s[:-1] if s.endswith("\n") else s
+    if not x_len:
+        if dump:
+            return ""
+        print("")
+        return None
+
+    # Precompute hex and ASCII views once to avoid per-byte string building.
+    hex_all = x.hex(" ").upper()
+    not_printable = conf.color_theme.not_printable(".")
+    if not_printable == ".":
+        sane_all = x.translate(_SANE_TABLE).decode("ascii")
+    else:
+        sane_all = x.translate(_SANE_COLOR_TABLE).decode("ascii")
+
+    # Assemble 16-byte lines, then expand any colorized non-printable markers.
+    s = "\n".join(
+        f"{i:04x}  {hex_all[i * 3:i * 3 + 47]:<47}  {sane_all[i:i + 16]}"
+        for i in range(0, x_len, 16)
+    )
+    if not_printable != ".":
+        s = s.replace("\x00", not_printable)
+
     if dump:
         return s
     else:
