@@ -203,14 +203,48 @@ class _CoAPOptsField(StrField):
 
     def m2i(self, pkt, x):
         opts = []
-        o = _CoAPOpt(x)
         cur_delta = 0
-        while isinstance(o, _CoAPOpt):
-            cur_delta += _get_abs_val(o.delta, o.delta_ext)
-            # size of this option in bytes
-            u = 1 + len(o.opt_val) + len(o.delta_ext) + len(o.len_ext)
-            opts.append((u, cur_delta, o.opt_val))
-            o = o.payload
+        offset = 0
+
+        # Parse options until the payload marker or the end of the message.
+        while offset < len(x) and x[offset:offset + 1] != PAYMARK:
+            start = offset
+            delta = x[offset] >> 4
+            length = x[offset] & 0x0F
+            offset += 1
+
+            # RFC7252 sect 3.1 - "The value 15 is reserved for the Payload
+            # Marker and MUST NOT be used as either the Option Delta or the
+            # Option Length."
+            if delta == 15 or length == 15:
+                raise ValueError("Invalid CoAP option delta or length: 15")
+
+            # Resolve the extended delta and length, in wire order.
+            values = []
+            for nibble in (delta, length):
+                if nibble < 13:
+                    values.append(nibble)
+                elif nibble == 13:
+                    if offset + 1 > len(x):
+                        raise ValueError("Truncated CoAP option")
+                    values.append(13 + x[offset])
+                    offset += 1
+                else:
+                    if offset + 2 > len(x):
+                        raise ValueError("Truncated CoAP option")
+                    values.append(269 + struct.unpack(
+                        "!H", x[offset:offset + 2])[0])
+                    offset += 2
+            delta, length = values
+
+            # The option value must fit in the remaining message.
+            if offset + length > len(x):
+                raise ValueError("Truncated CoAP option value")
+            cur_delta += delta
+            opts.append((offset + length - start, cur_delta,
+                         x[offset:offset + length]))
+            offset += length
+
         return opts
 
     def i2m(self, pkt, x):
@@ -273,6 +307,18 @@ class CoAP(Packet):
         return Packet.getfieldval(self, attr)
 
     def post_dissect(self, pay):
+        # RFC7252 sect 3 - "Values 9-15 are reserved, MUST NOT be sent, and
+        # MUST be processed as a message format error."
+        if self.tkl > 8:
+            raise ValueError("Invalid CoAP token length: %d" % self.tkl)
+        if len(self.token) != self.tkl:
+            raise ValueError("Truncated CoAP token")
+
+        # RFC7252 sect 3 - "The Payload Marker MUST NOT be present if the
+        # payload is zero-length."
+        if self.paymark and not pay:
+            raise ValueError("CoAP payload marker with empty payload")
+
         for k in self.options:
             if k[0] == "Content-Format":
                 self.content_format = k[1]
