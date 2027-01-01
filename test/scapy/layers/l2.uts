@@ -224,6 +224,14 @@ assert isinstance(p.payload, NoPayload)
 p = ARP(pdst='192.168.178.0/24')
 assert "Net" in repr(p)
 
+= valid_mac with out-of-range octets
+
+assert valid_mac("aa:bb:cc:dd:ee:ff")
+assert not valid_mac("100:bb:cc:dd:ee:ff")
+assert not valid_mac("-1:bb:cc:dd:ee:ff")
+# The ARP field-type check must not raise struct.error either
+assert raw(ARP(hwlen=None, hwdst="100:bb:cc:dd:ee:ff"))
+
 
 ############
 ############
