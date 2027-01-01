@@ -885,7 +885,7 @@ class NTPInfoPeerSummary(Packet):
         ByteField("ppoll", 0),
         ByteField("reach", 0),
         FlagsField("flags", 0, 8, _peer_flags),
-        ByteField("hmode", _ntp_modes),
+        ByteEnumField("hmode", 0, _ntp_modes),
         FixedPointField("delay", 0, size=32, frac_bits=16),
         TimeStampField("offset", 0),
         FixedPointField("dispersion", 0, size=32, frac_bits=16),
@@ -1089,7 +1089,7 @@ class NTPInfoMemStats(Packet):
         IntField("demobilizations", 0),
         FieldListField(
             "hashcount",
-            [0.0 for i in range(0, _NTP_HASH_SIZE)],
+            [0] * _NTP_HASH_SIZE,
             ByteField("", 0),
             count_from=lambda p: _NTP_HASH_SIZE,
             max_count=_NTP_HASH_SIZE
