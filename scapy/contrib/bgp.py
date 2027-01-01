@@ -2173,23 +2173,25 @@ class BGPPathAttr(Packet):
         if flags_value is None:
             packet = p[:2]
         else:
-            packet = struct.pack("!B", flags_value) + p[1]
+            packet = struct.pack("!B", flags_value) + p[1:2]
+
+        # Size of the header in p
+        if self.type_flags is None:
+            header_length = 2  # Flags + Type (the length fields are not built)
+        elif extended_length:
+            header_length = 4  # Flags + Type + Length (2 bytes)
+        else:
+            header_length = 3  # Flags + Type + Length (1 byte)
 
         # Add the length
-        if self.attr_len is None:
+        if self.attr_len is None or self.type_flags is None:
             if self.attribute is None:
                 length = 0
             else:
-                if extended_length:
-                    length = len(p) - 4  # Flags + Type + Length (2 bytes)
-                else:
-                    length = len(p) - 3  # Flags + Type + Length (1 byte)
+                length = len(p) - header_length
 
         if length is None:
-            if extended_length:
-                packet = packet + p[2:4]
-            else:
-                packet = packet + p[2]
+            packet = packet + p[2:header_length]
         else:
             if extended_length:
                 packet = packet + struct.pack("!H", length)
@@ -2197,12 +2199,8 @@ class BGPPathAttr(Packet):
                 packet = packet + struct.pack("!B", length)
 
         # Append the rest of the message
-        if extended_length:
-            if self.attribute is not None:
-                packet = packet + p[4:]
-        else:
-            if self.attribute is not None:
-                packet = packet + p[3:]
+        if self.attribute is not None:
+            packet = packet + p[header_length:]
 
         return packet + pay
 
@@ -2249,7 +2247,7 @@ class BGPUpdate(BGP):
 
     def post_build(self, p, pay):
         subpacklen = lambda p: len(p)
-        packet = ""
+        packet = p
         if self.withdrawn_routes_len is None:
             wl = sum(map(subpacklen, self.withdrawn_routes))
             packet = p[:0] + struct.pack("!H", wl) + p[2:]
