@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# This file is part of Scapy
+# See https://scapy.net/ for more information
+
+# TWAMP tests — see scapy.contrib.twamp
+
++ TWAMP unit tests
+
+= TWAMP - import and constants
+
+from scapy.contrib.twamp import TWAMPErrorEstimate, TWAMPTestSender
+from scapy.contrib.twamp import TWAMPTestReflector, OWAMPTest
+from scapy.contrib.twamp import TWAMPServerGreeting, TWAMPSetupResponse
+from scapy.contrib.twamp import TWAMPServerStart, TWAMPRequestTWSession
+from scapy.contrib.twamp import TWAMPAcceptSession, TWAMPStartSessions
+from scapy.contrib.twamp import TWAMPStartSessionsAck
+from scapy.contrib.twamp import TWAMPStopSessions
+from scapy.contrib.twamp import twamp_modes, twamp_accept, twamp_commands
+
+twamp_modes[1] == "Unauthenticated" and twamp_modes[4] == "Encrypted"
+
+= TWAMP - accept and command value tables
+
+twamp_accept[3] == "Some aspect of request is not supported"
+
+= TWAMP - command value table
+
+twamp_commands[5] == "Request-TW-Session" and twamp_commands[2] == "Start-Sessions"
+
+= TWAMP - error estimate packing
+
+est = TWAMPErrorEstimate(S=1, scale=5, multiplier=3)
+raw(est) == b"\x85\x03"
+
+= TWAMP - error estimate with the Z bit
+
+est = TWAMPErrorEstimate(S=1, Z=1, scale=1, multiplier=2)
+TWAMPErrorEstimate(b"\xc1\x02").Z == 1 and TWAMPErrorEstimate(b"\xc1\x02").scale == 1
+
+= TWAMP - test sender golden bytes
+
+p = TWAMPTestSender(seq=1, timestamp=0xE800000140000000, error_estimate=TWAMPErrorEstimate(S=1, scale=5, multiplier=3), padding=b"\x00" * 13)
+raw(p) == bytes.fromhex("00000001 e8000001 40000000 8503" + "00" * 13)
+
+= TWAMP - test sender dissection
+
+p = TWAMPTestSender(bytes.fromhex("00000001 e8000001 40000000 8503" + "00" * 13))
+p.seq == 1 and p.timestamp == 0xE800000140000000 and p.error_estimate.S == 1
+
+= TWAMP - test sender error estimate dissection
+
+p = TWAMPTestSender(bytes.fromhex("00000001 e8000001 40000000 8503" + "00" * 13))
+p.error_estimate.Z == 0 and p.error_estimate.scale == 5 and p.error_estimate.multiplier == 3
+
+= TWAMP - test sender dissection and rebuild are byte-exact
+
+data = bytes.fromhex("00000002 e8000002 40000000 c102" + "00" * 60)
+p = TWAMPTestSender(data)
+raw(p) == data and p.error_estimate.Z == 1 and p.timestamp == 0xE800000240000000
+
+= TWAMP - test sender padding is preserved
+
+p = TWAMPTestSender(bytes.fromhex("00000001 e8000001 40000000 8503" + "0a" * 40))
+p.padding == b"\x0a" * 40 and len(raw(p)) == 54
+
+= TWAMP - raw timestamps survive kwargs in any order
+
+p = TWAMPTestSender(seq=1, timestamp=0xE800000240000000, padding=b"\x00" * 13, error_estimate=TWAMPErrorEstimate(S=1, Z=1, scale=1, multiplier=2))
+raw(p) == bytes.fromhex("00000001 e8000002 40000000 c102" + "00" * 13)
+
+= TWAMP - NTP timestamp rendering when the Z bit is clear
+
+p = TWAMPTestSender(bytes.fromhex("00000001 e8000001 40000000 8503"))
+repr = p.get_field("timestamp").i2repr(p, p.timestamp)
+"2023" in repr and ".250000000" in repr
+
+= TWAMP - truncated PTP timestamp rendering when the Z bit is set
+
+p = TWAMPTestSender(bytes.fromhex("00000001 e8000002 40000000 c102"))
+repr = p.get_field("timestamp").i2repr(p, p.timestamp)
+"2093" in repr and ".1073741824" in repr
+
+= TWAMP - test reflector golden bytes
+
+p = TWAMPTestReflector(seq=1, timestamp=0xE800000180000000, error_estimate=TWAMPErrorEstimate(scale=3, multiplier=5), receive_timestamp=0xE800000280000000, sender_seq=0, sender_timestamp=0xE800000040000000, error_estimate_sender=TWAMPErrorEstimate(S=1, scale=5, multiplier=3))
+raw(p) == bytes.fromhex("00000001 e8000001 80000000 0305 0000 e8000002 80000000 00000000 e8000000 40000000 8503 0000 ff")
+
+= TWAMP - test reflector dissection and rebuild
+
+data = bytes.fromhex("00000001 e8000001 80000000 0305 0000 e8000002 80000000 00000000 e8000000 40000000 8503 0000 ff" + "00" * 100)
+p = TWAMPTestReflector(data)
+raw(p) == data and p.seq == 1 and p.receive_timestamp == 0xE800000280000000
+
+= TWAMP - test reflector echoed sender fields
+
+data = bytes.fromhex("00000001 e8000001 80000000 0305 0000 e8000002 80000000 00000000 e8000000 40000000 8503 0000 ff" + "00" * 100)
+p = TWAMPTestReflector(data)
+p.sender_seq == 0 and p.sender_timestamp == 0xE800000040000000 and p.sender_ttl == 255 and p.padding == b"\x00" * 100
+
+= TWAMP - test reflector with the Z bit set
+
+data = bytes.fromhex("00000002 e8000001 80000000 4000 0000 e8000002 80000000 00000001 e8000000 40000000 c000 0000 ff" + "00" * 100)
+p = TWAMPTestReflector(data)
+raw(p) == data and p.error_estimate.Z == 1 and p.error_estimate_sender.Z == 1
+
+= TWAMP - receive and sender timestamps follow different Z bits
+
+p = TWAMPTestReflector(bytes.fromhex("00000001 e8000001 80000000 4001 0000 e8000002 80000000 00000000 e8000000 40000000 8503 0000 ff"))
+recv_repr = p.get_field("receive_timestamp").i2repr(p, p.receive_timestamp)
+"2093" in recv_repr
+
+= TWAMP - sender timestamp follows the echoed sender Z bit
+
+p = TWAMPTestReflector(bytes.fromhex("00000001 e8000001 80000000 4001 0000 e8000002 80000000 00000000 e8000000 40000000 8503 0000 ff"))
+sender_repr = p.get_field("sender_timestamp").i2repr(p, p.sender_timestamp)
+"2023" in sender_repr
+
+= TWAMP - OWAMP-Test is the sender packet format
+
+sender = TWAMPTestSender(seq=1, timestamp=0xE800000140000000, error_estimate=TWAMPErrorEstimate(S=1, scale=5, multiplier=3), padding=b"\x00" * 13)
+raw(OWAMPTest(seq=1, timestamp=0xE800000140000000, error_estimate=TWAMPErrorEstimate(S=1, scale=5, multiplier=3), padding=b"\x00" * 13)) == raw(sender)
+
+= TWAMP - server greeting golden bytes
+
+p = TWAMPServerGreeting(modes=7, challenge=bytes(range(16)), salt=bytes(range(16, 32)), count=1024)
+raw(p) == bytes.fromhex("000000000000000000000000" "00000007" "000102030405060708090a0b0c0d0e0f" "101112131415161718191a1b1c1d1e1f" "00000400" "000000000000000000000000")
+
+= TWAMP - server greeting dissection
+
+golden = bytes.fromhex("000000000000000000000000" "00000007" "000102030405060708090a0b0c0d0e0f" "101112131415161718191a1b1c1d1e1f" "00000400" "000000000000000000000000")
+p = TWAMPServerGreeting(golden)
+raw(p) == golden and p.modes == 7 and p.count == 1024
+
+= TWAMP - server greeting challenge and salt
+
+p = TWAMPServerGreeting(bytes.fromhex("000000000000000000000000" "00000007" "000102030405060708090a0b0c0d0e0f" "101112131415161718191a1b1c1d1e1f" "00000400" "000000000000000000000000"))
+p.challenge == bytes(range(16)) and p.salt == bytes(range(16, 32))
+
+= TWAMP - setup response golden bytes
+
+p = TWAMPSetupResponse(mode=1, keyid=bytes(range(80)))
+raw(p) == b"\x00\x00\x00\x01" + bytes(range(80)) + b"\x00" * 80 and len(raw(p)) == 164
+
+= TWAMP - setup response dissection
+
+p = TWAMPSetupResponse(b"\x00\x00\x00\x02" + bytes(range(80)) + b"\x00" * 80)
+p.mode == 2 and p.keyid == bytes(range(80))
+
+= TWAMP - setup response mode rendering
+
+p = TWAMPSetupResponse(b"\x00\x00\x00\x02" + bytes(range(80)) + b"\x00" * 80)
+p.get_field("mode").i2repr(p, p.mode) == "Authenticated"
+
+= TWAMP - server start golden bytes
+
+p = TWAMPServerStart(accept=0, iv=bytes(range(16)), server_uptime=0xE800000080000000)
+raw(p) == b"\x00" * 16 + bytes(range(16)) + b"\xe8\x00\x00\x00\x80\x00\x00\x00" + b"\x00" * 8 and len(raw(p)) == 48
+
+= TWAMP - server start dissection and rendering
+
+p = TWAMPServerStart(bytes.fromhex("00" * 16 + "000102030405060708090a0b0c0d0e0f" " e800000080000000" "00" * 8))
+p.accept == 0 and p.iv == bytes(range(16)) and p.server_uptime == 0xE800000080000000
+
+= TWAMP - server start time renders as an NTP timestamp
+
+p = TWAMPServerStart(bytes.fromhex("00" * 16 + "000102030405060708090a0b0c0d0e0f" " e800000080000000" "00" * 8))
+"2023" in p.get_field("server_uptime").i2repr(p, p.server_uptime)
+
+= TWAMP - accept field descriptions
+
+p = TWAMPServerStart(accept=3)
+"not supported" in p.get_field("accept").i2repr(p, 3) and "OK" in p.get_field("accept").i2repr(p, 0)
+
+= TWAMP - request golden bytes, IPv4 addresses
+
+p = TWAMPRequestTWSession(command_number=1, ipvn=4, number_of_schedule_slots=3, number_of_packets=100, sender_port=41000, receiver_port=5000, sender_address="192.0.2.77", receiver_address="192.0.2.78", sid=bytes(range(16)), start_time=0xE800000000000000, timeout=0x200000000, type_p=0x2E)
+raw(p) == bytes.fromhex("0104 0000 00000003 00000064 a028 1388 c000024d" + "00" * 12 + "c000024e" + "00" * 12 + bytes(range(16)).hex() + "00000000 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+
+= TWAMP - request length is always 112 octets
+
+p = TWAMPRequestTWSession(command_number=1, ipvn=4, number_of_schedule_slots=3, number_of_packets=100, sender_port=41000, receiver_port=5000, sender_address="192.0.2.77", receiver_address="192.0.2.78", sid=bytes(range(16)), start_time=0xE800000000000000, timeout=0x200000000, type_p=0x2E)
+len(raw(p)) == 112
+
+= TWAMP - request dissection, IPv4 addresses in the first four octets
+
+data = bytes.fromhex("0104 0000 00000003 00000064 a028 1388 c000024d" + "00" * 12 + "c000024e" + "00" * 12 + bytes(range(16)).hex() + "00000000 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+p = TWAMPRequestTWSession(data)
+p.ipvn == 4 and p.sender_address == "192.0.2.77" and p.receiver_address == "192.0.2.78"
+
+= TWAMP - request dissection ports and counters
+
+data = bytes.fromhex("0104 0000 00000003 00000064 a028 1388 c000024d" + "00" * 12 + "c000024e" + "00" * 12 + bytes(range(16)).hex() + "00000000 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+p = TWAMPRequestTWSession(data)
+p.sender_port == 41000 and p.receiver_port == 5000 and p.number_of_packets == 100 and p.type_p == 0x2E and raw(p) == data
+
+= TWAMP - request with IPv6 addresses
+
+p = TWAMPRequestTWSession(command_number=5, ipvn=6, number_of_packets=100, sender_port=42000, receiver_port=5001, sender_address="2001:db8::1", receiver_address="2001:db8::2", sid=bytes(range(16)), padding_length=64, start_time=0xE800000000000000, timeout=0x200000000, type_p=0x2E)
+raw(p) == bytes.fromhex("0506 0000 00000000 00000064 a410 1389 20010db8000000000000000000000001 20010db8000000000000000000000002" + bytes(range(16)).hex() + "00000040 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+
+= TWAMP - request with IPv6 addresses dissects back
+
+data = bytes.fromhex("0506 0000 00000000 00000064 a410 1389 20010db8000000000000000000000001 20010db8000000000000000000000002" + bytes(range(16)).hex() + "00000040 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+p = TWAMPRequestTWSession(data)
+p.command_number == 5 and p.ipvn == 6 and p.sender_address == "2001:db8::1" and p.receiver_address == "2001:db8::2" and p.padding_length == 64 and raw(p) == data
+
+= TWAMP - the IPVN nibble masks the MBZ half of the byte
+
+data = bytes.fromhex("05f6 0000 00000000 00000064 a410 1389 20010db8000000000000000000000001 20010db8000000000000000000000002" + bytes(range(16)).hex() + "00000040 e800000000000000 0000000200000000 0000002e" + "00" * 24)
+p = TWAMPRequestTWSession(data)
+p.ipvn == 6 and p.mbz1 == 0xF
+
+= TWAMP - accept session golden bytes
+
+p = TWAMPAcceptSession(accept=0, receiver_port=6000, sid=bytes(range(16)))
+raw(p) == bytes.fromhex("0000 1770" + bytes(range(16)).hex() + "00" * 28) and len(raw(p)) == 48
+
+= TWAMP - accept session dissection
+
+data = bytes.fromhex("0000 1770" + bytes(range(16)).hex() + "00" * 28)
+p = TWAMPAcceptSession(data)
+p.accept == 0 and p.receiver_port == 6000 and p.sid == bytes(range(16)) and raw(p) == data
+
+= TWAMP - start sessions and ack golden bytes
+
+raw(TWAMPStartSessions()) == b"\x02" + b"\x00" * 31 and raw(TWAMPStartSessionsAck()) == b"\x00" * 32
+
+= TWAMP - stop sessions golden bytes
+
+raw(TWAMPStopSessions(accept=0, number_of_sessions=1)) == bytes.fromhex("0300 0000 00000001" + "00" * 24)
+
+= TWAMP - stop sessions dissection
+
+p = TWAMPStopSessions(bytes.fromhex("0302 0000 00000003" + "00" * 24))
+p.command_number == 3 and p.accept == 2 and p.number_of_sessions == 3
+
+= TWAMP - greeting bound to TCP port 862
+
+from scapy.layers.inet import IP, TCP
+pkt = IP(bytes(IP() / TCP(sport=862) / TWAMPServerGreeting(modes=7)))
+TWAMPServerGreeting in pkt and pkt[TWAMPServerGreeting].modes == 7
+
+= TWAMP - TCP sport defaults to 862 when stacking the greeting
+
+pkt = IP() / TCP() / TWAMPServerGreeting(modes=7)
+pkt[TCP].sport == 862
+
+= TWAMP - later control messages dissect explicitly
+
+from scapy.layers.inet import IP, TCP
+pkt = IP(bytes(IP() / TCP(dport=862) / TWAMPSetupResponse(mode=1)))
+TWAMPServerGreeting not in pkt
