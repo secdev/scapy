@@ -67,6 +67,18 @@ class RandVariableFieldLen(RandNum):
         RandNum.__init__(self, 0, 268435455)
 
 
+def _payload_len_from(pkt):
+    """Length of the payload that follows the 2 byte message id.
+
+    None means "read until the end of the payload", which is what happens
+    when the layer is dissected on its own, without the fixed header.
+    """
+    underlayer = pkt.underlayer
+    if underlayer is None or getattr(underlayer, "len", None) is None:
+        return None
+    return underlayer.len - 2
+
+
 # LAYERS
 CONTROL_PACKET_TYPE = {
     1: 'CONNECT',
@@ -255,7 +267,8 @@ class MQTTSubscribe(Packet):
     name = "MQTT subscribe"
     fields_desc = [
         ShortField("msgid", None),
-        PacketListField("topics", [], pkt_cls=MQTTTopicQOS)
+        PacketListField("topics", [], pkt_cls=MQTTTopicQOS,
+                        length_from=_payload_len_from)
     ]
 
 
@@ -279,7 +292,9 @@ class MQTTSuback(Packet):
     name = "MQTT suback"
     fields_desc = [
         ShortField("msgid", None),
-        FieldListField("retcodes", None, ByteEnumField("", None, ALLOWED_RETURN_CODE))
+        FieldListField("retcodes", None,
+                       ByteEnumField("", None, ALLOWED_RETURN_CODE),
+                       length_from=_payload_len_from)
     ]
 
 
@@ -287,7 +302,8 @@ class MQTTUnsubscribe(Packet):
     name = "MQTT unsubscribe"
     fields_desc = [
         ShortField("msgid", None),
-        PacketListField("topics", [], pkt_cls=MQTTTopic)
+        PacketListField("topics", [], pkt_cls=MQTTTopic,
+                        length_from=_payload_len_from)
     ]
 
 

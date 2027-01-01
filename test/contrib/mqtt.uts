@@ -123,10 +123,24 @@ suback = MQTT(s)
 assert suback.msgid == 1
 assert suback.retcodes == [0]
 
-s = b'\x90\x03\x00\x01\x00\x01'
+s = b'\x90\x04\x00\x01\x00\x01'
 suback = MQTT(s)
 assert suback.msgid == 1
 assert suback.retcodes == [0, 1]
+
+= MQTT payload ends at the remaining length
+* A TCP payload can carry more than one MQTT packet. MQTTPublish already stops
+* at the remaining length; the layers with a list payload must do the same.
+sub = raw(MQTT()/MQTTSubscribe(msgid=1, topics=[MQTTTopicQOS(topic='test', QOS=1)]))
+unsub = raw(MQTT()/MQTTUnsubscribe(msgid=2, topics=[MQTTTopic(topic='test')]))
+suback = raw(MQTT()/MQTTSuback(msgid=1, retcodes=[0, 1]))
+pub = raw(MQTT()/MQTTPublish(topic='test', value='hello'))
+for blob in (sub + pub, unsub + pub, suback + pub):
+    p = MQTT(blob)
+    assert MQTTPublish in p, p.summary()
+    assert p[MQTTPublish].topic == b'test'
+    assert p[MQTTPublish].value == b'hello'
+
 
 = MQTTUnsubscribe, packet instantiation
 unsb = MQTT()/MQTTUnsubscribe(msgid=1, topics=[MQTTTopic(topic='newtopic',length=0)])
