@@ -1945,6 +1945,16 @@ class LDAP_Client(object):
             verbose=0,
             **kwargs,
         )
+
+        # A message that did not arrive inside a SASL buffer was not signed nor
+        # encrypted, therefore it cannot be used as a response.
+        # RFC4422 sect 3.7 - "Each buffer of protected data is transferred over
+        # the underlying transport connection as a sequence of octets [...]"
+        if self.sasl_wrap and resp is not None and LDAP_SASL_Buffer not in resp:
+            raise ValueError(
+                "LDAP response is not protected by the SASL security layer !"
+            )
+
         # Check for unsolicited notification
         if resp and LDAP in resp and resp[LDAP].unsolicited:
             if self.verb:
