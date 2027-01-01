@@ -1,0 +1,36 @@
+% GSSAPI unit tests
+
+~ crypto
+
++ Channel bindings
+
+= Load GSSAPI
+
+import hashlib
+from scapy.layers.gssapi import *
+from scapy.layers.tls.cert import Cert
+
+= GssChannelBindings.fromssl - tls-server-end-point
+
+cert = Cert(scapy_path("/test/scapy/layers/tls/pki/srv_cert.pem"))
+cb = GssChannelBindings.fromssl(
+    ChannelBindingType.TLS_SERVER_END_POINT,
+    certfile=cert.der,
+)
+assert cb.application_data.value == b"tls-server-end-point:" + hashlib.sha256(cert.der).digest()
+
+= GssChannelBindings.fromssl - a SHA-1 signed certificate is hashed with SHA-256
+
+% RFC5929 sect 4.1 replaces MD5 and SHA-1 with SHA-256.
+
+sha1_rsa = ASN1_OID("1.2.840.113549.1.1.5")
+x509 = Cert(scapy_path("/test/scapy/layers/tls/pki/srv_cert.pem")).x509Cert
+x509.tbsCertificate.signature.algorithm = sha1_rsa
+x509.signatureAlgorithm.algorithm = sha1_rsa
+der = bytes(x509)
+
+cb = GssChannelBindings.fromssl(
+    ChannelBindingType.TLS_SERVER_END_POINT,
+    certfile=der,
+)
+assert cb.application_data.value == b"tls-server-end-point:" + hashlib.sha256(der).digest()

@@ -349,9 +349,12 @@ class GssChannelBindings(Packet):
                     "Failed to get the Certificate signature algorithm. CBT not used"
                 )
                 return GSS_C_NO_CHANNEL_BINDINGS
-            # RFC5929 sect 4.1
-            if h == hashes.MD5 or h == hashes.SHA1:
-                h = hashes.SHA256
+            # RFC5929 sect 4.1 - "if the certificate's signatureAlgorithm uses a
+            # single hash function, and that hash function is either MD5 [...] or
+            # SHA-1 [...], then use SHA-256". getCertSignatureHash() returns an
+            # instance, which is also what hashes.Hash() below expects.
+            if isinstance(h, (hashes.MD5, hashes.SHA1)):
+                h = hashes.SHA256()
             # Get bytes of first certificate if there are multiple
             c = cert.x509Cert.copy()
             c.remove_payload()
