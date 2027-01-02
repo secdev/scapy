@@ -316,13 +316,34 @@ class _FieldContainer(object):
     """
     A field that acts as a container for another field
     """
-    __slots__ = ["fld"]
+    # "fld" is declared by subclasses (MultipleTypeField makes it a property)
+    __slots__ = []  # type: List[str]
     isconditional = False
     ismayend = False
 
     def __getattr__(self, attr):
         # type: (str) -> Any
+        # Special attributes are not delegated: copy.copy() looks them up on
+        # a clone whose wrapped field is not set yet.
+        if attr.startswith("__"):
+            raise AttributeError(attr)
         return getattr(self.fld, attr)
+
+    def __setattr__(self, attr, value):
+        # type: (str, Any) -> None
+        # Like __getattr__, attributes that the container does not hold (such
+        # as a default value overloaded in a subclass) go to the wrapped field.
+        try:
+            object.__setattr__(self, attr, value)
+        except AttributeError:
+            setattr(self.fld, attr, value)
+
+    def copy(self):
+        # type: () -> _FieldContainer
+        # Copy the container along with its wrapped field, not the field alone
+        clone = copy.copy(self)
+        clone.fld = self.fld.copy()
+        return clone
 
 
 AnyField = Union[Field[Any, Any], _FieldContainer]
@@ -437,10 +458,6 @@ class ConditionalField(_FieldContainer):
             return self.fld.addfield(pkt, s, val)
         else:
             return s
-
-    def __getattr__(self, attr):
-        # type: (str) -> Any
-        return getattr(self.fld, attr)
 
 
 class MultipleTypeField(_FieldContainer):
@@ -625,6 +642,12 @@ the value to set is also known) of ._find_fld_pkt() instead.
     def get_fields_list(self):
         # type: () -> List[Any]
         return [self]
+
+    def copy(self):
+        # type: () -> MultipleTypeField
+        # The default value is held in self.default, so the copy can share the
+        # wrapped fields with the original.
+        return copy.copy(self)
 
     @property
     def fld(self):
