@@ -482,6 +482,18 @@ p = ModbusPDU15WriteFileRecordResponse(b'\x15\x0d\x06\x00\x04\x00\x07\x00\x03\x0
 assert isinstance(p.payload, ModbusWriteFileSubResponse)
 assert p.payload.recordLength == 3
 
+= ModbusPDU15WriteFileRecordRequest and Response with an explicit dataLength
+sub = dict(fileNumber=4, recordNumber=7, recordData=[0x06af, 0x04be, 0x100d])
+expected = b'\x15\r\x06\x00\x04\x00\x07\x00\x03\x06\xaf\x04\xbe\x10\r'
+assert raw(ModbusPDU15WriteFileRecordRequest(dataLength=13)/ModbusWriteFileSubRequest(**sub)) == expected
+assert raw(ModbusPDU15WriteFileRecordResponse(dataLength=13)/ModbusWriteFileSubResponse(**sub)) == expected
+assert raw(ModbusPDU15WriteFileRecordRequest(dataLength=0)) == b'\x15\x00'
+
+= ModbusPDU15WriteFileRecordRequest edited after dissection
+p = ModbusPDU15WriteFileRecordRequest(expected)
+p[ModbusWriteFileSubRequest].fileNumber = 5
+assert raw(p) == b'\x15\r\x06\x00\x05\x00\x07\x00\x03\x06\xaf\x04\xbe\x10\r'
+
 = ModbusPDU15WriteFileRecordError
 raw(ModbusPDU15WriteFileRecordError()) == b'\x95\x01'
 

@@ -450,7 +450,7 @@ class ModbusPDU15WriteFileRecordRequest(Packet):
         if self.dataLength is None:
             tmp_len = len(pay)
             p = p[:1] + struct.pack("!B", tmp_len) + p[3:]
-            return p + pay
+        return p + pay
 
     def guess_payload_class(self, payload):
         if self.dataLength > 0:
