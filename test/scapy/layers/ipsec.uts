@@ -2821,6 +2821,43 @@ try:
 except IPSecIntegrityError as err:
     err
 
+#######################################
+= IPv4 / AH - Transport - HMAC-SHA1-96 - over ESP
+
+import hashlib
+import hmac
+
+p = IP(src='1.1.1.1', dst='2.2.2.2')
+p /= TCP(sport=45012, dport=80)
+p /= Raw('testdata')
+p = IP(raw(p))
+
+esp_sa = SecurityAssociation(ESP, spi=0x111,
+                             crypt_algo='AES-CBC', crypt_key=b'16bytekey+16byte',
+                             auth_algo='HMAC-SHA1-96', auth_key=b'esp key')
+ah_sa = SecurityAssociation(AH, spi=0x222,
+                            auth_algo='HMAC-SHA1-96', auth_key=b'ah key')
+
+esp = esp_sa.encrypt(p)
+e = IP(raw(ah_sa.encrypt(esp)))
+
+* the ESP packet should not be modified
+assert e[AH].nh == socket.IPPROTO_ESP
+assert raw(e).endswith(raw(esp[ESP]))
+
+* the ICV should cover the packet with its mutable fields and ICV set to zero
+data = bytearray(raw(e))
+icv = bytes(data[32:44])
+data[1] = data[8] = 0
+data[6:8] = data[10:12] = bytes(2)
+data[32:44] = bytes(12)
+assert icv == hmac.new(b'ah key', bytes(data), hashlib.sha1).digest()[:12]
+
+* after removing AH then ESP, the original packet should be unaltered
+d = ah_sa.decrypt(e)
+assert d == esp
+assert esp_sa.decrypt(d) == p
+
 ###############################################################################
 + IPv4 / AH - Tunnel
 
@@ -4369,6 +4406,29 @@ try:
     assert False
 except IPSecIntegrityError as err:
     err
+
+#######################################
+= IPv6 / AH - Tunnel - HMAC-SHA1-96 - over ESP
+
+p = IPv6(src='11::22', dst='22::11')
+p /= TCP(sport=45012, dport=80)
+p /= Raw('testdata')
+p = IPv6(raw(p))
+
+esp_sa = SecurityAssociation(ESP, spi=0x111,
+                             crypt_algo='AES-CBC', crypt_key=b'16bytekey+16byte',
+                             auth_algo='HMAC-SHA1-96', auth_key=b'esp key')
+ah_sa = SecurityAssociation(AH, spi=0x222,
+                            auth_algo='HMAC-SHA1-96', auth_key=b'ah key',
+                            tunnel_header=IPv6(src='aa::bb', dst='bb::aa'))
+
+esp = esp_sa.encrypt(p)
+e = IPv6(raw(ah_sa.encrypt(esp)))
+assert raw(e).endswith(raw(esp))
+
+d = ah_sa.decrypt(e)
+assert d == esp
+assert esp_sa.decrypt(d) == p
 
 ###############################################################################
 + IPv6 + Extensions / AH

@@ -164,6 +164,7 @@ class NAT_KEEPALIVE(Packet):  # RFC 3948, section 2.2
 
 bind_layers(IP, ESP, proto=socket.IPPROTO_ESP)
 bind_layers(IPv6, ESP, nh=socket.IPPROTO_ESP)
+bind_layers(AH, ESP, nh=socket.IPPROTO_ESP)
 
 # NAT-Traversal encapsulation
 bind_bottom_up(UDP, ESP, dport=4500)
@@ -686,12 +687,13 @@ class AuthAlgo(object):
 
         mac = self.new_mac(key)
 
-        if pkt.haslayer(ESP):
-            mac.update(bytes(pkt[ESP]))
+        # An AH packet may also contain an ESP layer
+        if isinstance(pkt, ESP):
+            mac.update(bytes(pkt))
             if esn_en:
                 # RFC4303 sect 2.2.1
                 mac.update(struct.pack('!L', esn))
-            pkt[ESP].data += mac.finalize()[:self.icv_size]
+            pkt.data += mac.finalize()[:self.icv_size]
 
         elif pkt.haslayer(AH):
             mac.update(bytes(zero_mutable_fields(pkt.copy(), sending=True)))
